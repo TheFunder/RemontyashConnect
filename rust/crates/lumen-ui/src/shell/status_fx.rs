@@ -73,10 +73,12 @@ const FRAG_SRC: &str = r#"#version 330 core
 precision highp float;
 
 uniform vec2  u_resolution;
+uniform vec2  u_logical_size;
 uniform float u_time;
 uniform float u_dark;
 uniform float u_grain;
 uniform float u_breath;
+uniform float u_intensity;
 uniform vec3  u_col0;
 uniform vec3  u_col1;
 uniform vec3  u_col2;
@@ -119,9 +121,11 @@ void main() {
     vec3 color;
 
     if (u_dark > 0.5) {
-        // Organic domain-warped fBm scalar height field v in [0.0, 1.0] on matte #131416
+        // Organic domain-warped fBm scalar height field normalized strictly to logical 1280x800
+        // (100% DPI-independent so islands look identical on every monitor & scaling).
         float t = u_time * 0.14;
-        vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.35;
+        vec2 logical_pos = (uv - 0.5) * max(u_logical_size, vec2(1.0));
+        vec2 p = (logical_pos / vec2(1280.0, 800.0)) * 2.25;
         vec2 q = vec2(
             fbm(p + vec2(t * 0.55, -t * 0.42)),
             fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
@@ -131,23 +135,21 @@ void main() {
             fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
         );
         float raw = fbm(p + 1.85 * r);
-        // Shape so v < 0.38 leaves ~55-65% clean matte #131416 background
-        float v = clamp((raw - 0.14) * 1.32 * u_breath, 0.0, 1.0);
+        float v = clamp(raw * 1.15 * u_breath, 0.0, 1.0);
 
-        vec3 c_bg     = vec3(0.0745, 0.0784, 0.0863); // #131416
-        vec3 c_indigo = vec3(0.2980, 0.2078, 0.8706); // #4C35DE
-        vec3 c_sky    = vec3(0.3059, 0.6588, 0.8706); // #4EA8DE
-        vec3 c_olive  = vec3(0.4863, 0.7098, 0.0941); // #7CB518
-        vec3 c_mint   = vec3(0.8471, 0.9529, 0.8627); // #D8F3DC
-        vec3 c_peach  = vec3(0.9686, 0.6980, 0.4039); // #F7B267
+        vec3 c_bg   = vec3(0.0745, 0.0784, 0.0863); // #131416
+        vec3 c_peak = mix(u_col2, vec3(0.8471, 0.9529, 0.8627), 0.55); // #D8F3DC
+        vec3 c_core = mix(u_col2, vec3(0.9686, 0.6980, 0.4039), 0.72); // #F7B267
 
-        color = c_bg;
-        color = mix(color, c_indigo, smoothstep(0.38, 0.48, v));
-        color = mix(color, c_sky,    smoothstep(0.48, 0.58, v));
-        color = mix(color, c_olive,  smoothstep(0.58, 0.70, v));
-        color = mix(color, c_mint,   smoothstep(0.70, 0.84, v));
-        color = mix(color, c_peach,  smoothstep(0.84, 1.00, v));
+        // Cutoff v < 0.54 keeps 60-70% clean matte #131416 on all screens
+        vec3 island = c_bg;
+        island = mix(island, u_col0, smoothstep(0.54, 0.62, v));
+        island = mix(island, u_col1, smoothstep(0.62, 0.70, v));
+        island = mix(island, u_col2, smoothstep(0.70, 0.80, v));
+        island = mix(island, c_peak, smoothstep(0.80, 0.90, v));
+        island = mix(island, c_core, smoothstep(0.90, 1.00, v));
 
+        color = mix(c_bg, island, u_intensity);
         float h = hash12(floor(gl_FragCoord.xy));
         color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
     } else {
@@ -172,7 +174,7 @@ void main() {
         float edge_mask = smoothstep(0.24, 0.96, radial);
         float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
         vec3 base = vec3(0.894, 0.929, 0.961); // #E4EDF5
-        color = mix(base, grad, clamp(wave_envelope * 0.76, 0.0, 0.88));
+        color = mix(base, grad, clamp(wave_envelope * 0.76 * u_intensity, 0.0, 0.88));
         float h = hash12(floor(gl_FragCoord.xy));
         float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
         color = clamp(color + vec3(g_light), 0.0, 1.0);
@@ -191,10 +193,12 @@ void main() {
 
 const FRAG_SRC_130: &str = r#"#version 130
 uniform vec2  u_resolution;
+uniform vec2  u_logical_size;
 uniform float u_time;
 uniform float u_dark;
 uniform float u_grain;
 uniform float u_breath;
+uniform float u_intensity;
 uniform vec3  u_col0;
 uniform vec3  u_col1;
 uniform vec3  u_col2;
@@ -237,7 +241,8 @@ void main() {
 
     if (u_dark > 0.5) {
         float t = u_time * 0.14;
-        vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.35;
+        vec2 logical_pos = (uv - 0.5) * max(u_logical_size, vec2(1.0));
+        vec2 p = (logical_pos / vec2(1280.0, 800.0)) * 2.25;
         vec2 q = vec2(
             fbm(p + vec2(t * 0.55, -t * 0.42)),
             fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
@@ -247,22 +252,20 @@ void main() {
             fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
         );
         float raw = fbm(p + 1.85 * r);
-        float v = clamp((raw - 0.14) * 1.32 * u_breath, 0.0, 1.0);
+        float v = clamp(raw * 1.15 * u_breath, 0.0, 1.0);
 
-        vec3 c_bg     = vec3(0.0745, 0.0784, 0.0863);
-        vec3 c_indigo = vec3(0.2980, 0.2078, 0.8706);
-        vec3 c_sky    = vec3(0.3059, 0.6588, 0.8706);
-        vec3 c_olive  = vec3(0.4863, 0.7098, 0.0941);
-        vec3 c_mint   = vec3(0.8471, 0.9529, 0.8627);
-        vec3 c_peach  = vec3(0.9686, 0.6980, 0.4039);
+        vec3 c_bg   = vec3(0.0745, 0.0784, 0.0863);
+        vec3 c_peak = mix(u_col2, vec3(0.8471, 0.9529, 0.8627), 0.55);
+        vec3 c_core = mix(u_col2, vec3(0.9686, 0.6980, 0.4039), 0.72);
 
-        color = c_bg;
-        color = mix(color, c_indigo, smoothstep(0.38, 0.48, v));
-        color = mix(color, c_sky,    smoothstep(0.48, 0.58, v));
-        color = mix(color, c_olive,  smoothstep(0.58, 0.70, v));
-        color = mix(color, c_mint,   smoothstep(0.70, 0.84, v));
-        color = mix(color, c_peach,  smoothstep(0.84, 1.00, v));
+        vec3 island = c_bg;
+        island = mix(island, u_col0, smoothstep(0.54, 0.62, v));
+        island = mix(island, u_col1, smoothstep(0.62, 0.70, v));
+        island = mix(island, u_col2, smoothstep(0.70, 0.80, v));
+        island = mix(island, c_peak, smoothstep(0.80, 0.90, v));
+        island = mix(island, c_core, smoothstep(0.90, 1.00, v));
 
+        color = mix(c_bg, island, u_intensity);
         float h = hash12(floor(gl_FragCoord.xy));
         color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
     } else {
@@ -286,7 +289,7 @@ void main() {
         float edge_mask = smoothstep(0.24, 0.96, radial);
         float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
         vec3 base = vec3(0.894, 0.929, 0.961);
-        color = mix(base, grad, clamp(wave_envelope * 0.76, 0.0, 0.88));
+        color = mix(base, grad, clamp(wave_envelope * 0.76 * u_intensity, 0.0, 0.88));
         float h = hash12(floor(gl_FragCoord.xy));
         float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
         color = clamp(color + vec3(g_light), 0.0, 1.0);
@@ -301,10 +304,12 @@ struct WaveShaderProgram {
     vao: glow::VertexArray,
     _vbo: glow::Buffer,
     u_resolution: Option<glow::UniformLocation>,
+    u_logical_size: Option<glow::UniformLocation>,
     u_time: Option<glow::UniformLocation>,
     u_dark: Option<glow::UniformLocation>,
     u_grain: Option<glow::UniformLocation>,
     u_breath: Option<glow::UniformLocation>,
+    u_intensity: Option<glow::UniformLocation>,
     u_col0: Option<glow::UniformLocation>,
     u_col1: Option<glow::UniformLocation>,
     u_col2: Option<glow::UniformLocation>,
@@ -365,10 +370,12 @@ impl WaveShaderProgram {
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
             Some(Self {
                 u_resolution: gl.get_uniform_location(program, "u_resolution"),
+                u_logical_size: gl.get_uniform_location(program, "u_logical_size"),
                 u_time: gl.get_uniform_location(program, "u_time"),
                 u_dark: gl.get_uniform_location(program, "u_dark"),
                 u_grain: gl.get_uniform_location(program, "u_grain"),
                 u_breath: gl.get_uniform_location(program, "u_breath"),
+                u_intensity: gl.get_uniform_location(program, "u_intensity"),
                 u_col0: gl.get_uniform_location(program, "u_col0"),
                 u_col1: gl.get_uniform_location(program, "u_col1"),
                 u_col2: gl.get_uniform_location(program, "u_col2"),
@@ -481,41 +488,41 @@ impl StatusFx {
                 [0.298, 0.075, 0.098],
             ],
             StatusMode::Idle => match normalize_gradient_preset(preset) {
-                // Default Dark: subtle Spotify-style deep graphite & emerald-slate sheen
+                // Default Spotify Wrapped: #4C35DE -> #4EA8DE -> #7CB518
                 "wrapped" => [
-                    [0.055, 0.145, 0.125],
-                    [0.065, 0.115, 0.165],
-                    [0.045, 0.175, 0.135],
+                    [0.298, 0.208, 0.871], // #4C35DE
+                    [0.306, 0.659, 0.871], // #4EA8DE
+                    [0.486, 0.710, 0.094], // #7CB518
                 ],
                 "graphite" => [
-                    [0.145, 0.161, 0.188],
-                    [0.106, 0.118, 0.141],
-                    [0.184, 0.204, 0.235],
+                    [0.290, 0.322, 0.373],
+                    [0.420, 0.455, 0.514],
+                    [0.580, 0.620, 0.680],
                 ],
                 "matrix" => [
-                    [0.045, 0.220, 0.165],
-                    [0.035, 0.180, 0.220],
-                    [0.100, 0.240, 0.085],
+                    [0.059, 0.463, 0.329],
+                    [0.086, 0.639, 0.494],
+                    [0.486, 0.710, 0.094],
                 ],
                 "bios" => [
-                    [0.070, 0.140, 0.290],
-                    [0.060, 0.200, 0.310],
-                    [0.105, 0.135, 0.225],
+                    [0.145, 0.322, 0.749],
+                    [0.220, 0.569, 0.898],
+                    [0.396, 0.714, 0.965],
                 ],
                 "thermal" => [
-                    [0.310, 0.175, 0.082],
-                    [0.355, 0.245, 0.090],
-                    [0.240, 0.118, 0.098],
+                    [0.725, 0.196, 0.196],
+                    [0.898, 0.471, 0.098],
+                    [0.957, 0.745, 0.220],
                 ],
                 "cyberdeck" => [
-                    [0.239, 0.098, 0.290],
-                    [0.067, 0.239, 0.290],
-                    [0.310, 0.122, 0.239],
+                    [0.525, 0.180, 0.745],
+                    [0.859, 0.220, 0.541],
+                    [0.098, 0.745, 0.859],
                 ],
                 _ => [
-                    [0.135, 0.185, 0.245],
-                    [0.105, 0.155, 0.215],
-                    [0.175, 0.225, 0.275],
+                    [0.180, 0.420, 0.620],
+                    [0.306, 0.659, 0.871],
+                    [0.647, 0.851, 0.953],
                 ],
             },
         }
@@ -705,10 +712,12 @@ impl StatusFx {
         theme: &Theme,
         mode: StatusMode,
         cols: [[f32; 3]; 3],
+        intensity: f32,
     ) {
         if !rect.is_positive() {
             return;
         }
+        let intensity = intensity.clamp(0.0, 1.0);
         // Cool pearl (#E4EDF5) or matte charcoal (#131416) fallback behind callback,
         // plus a GPU-independent Mesh wave + 1:1 grain fallback if GLSL isn't available.
         let fallback_bg = if theme.dark {
@@ -731,9 +740,11 @@ impl StatusFx {
         // Always paint the animated Mesh wave gradient underneath the GLSL callback:
         // when GLSL renders (opaque alpha=1.0), it cleanly replaces this layer;
         // if any driver ever skips the GLSL callback, animated waves/islands still show!
-        paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath);
+        paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath, intensity);
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
         let grain = if theme.dark { 0.115_f32 } else { 0.045_f32 }; // dense analog 1:1 grain
+        let logical_w = rect.width();
+        let logical_h = rect.height();
         let shader = Arc::clone(&self.shader);
         let attempted = Arc::clone(&self.shader_attempted);
 
@@ -761,10 +772,12 @@ impl StatusFx {
                     vp.width_px as f32,
                     vp.height_px as f32,
                 );
+                gl.uniform_2_f32(prog.u_logical_size.as_ref(), logical_w, logical_h);
                 gl.uniform_1_f32(prog.u_time.as_ref(), now);
                 gl.uniform_1_f32(prog.u_dark.as_ref(), dark);
                 gl.uniform_1_f32(prog.u_grain.as_ref(), grain);
                 gl.uniform_1_f32(prog.u_breath.as_ref(), breath);
+                gl.uniform_1_f32(prog.u_intensity.as_ref(), intensity);
                 gl.uniform_3_f32(prog.u_col0.as_ref(), cols[0][0], cols[0][1], cols[0][2]);
                 gl.uniform_3_f32(prog.u_col1.as_ref(), cols[1][0], cols[1][1], cols[1][2]);
                 gl.uniform_3_f32(prog.u_col2.as_ref(), cols[2][0], cols[2][1], cols[2][2]);
@@ -953,6 +966,7 @@ impl StatusFx {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_mesh_wave_fallback(
     ctx: &Context,
     painter: &Painter,
@@ -961,6 +975,7 @@ fn paint_mesh_wave_fallback(
     cols: [[f32; 3]; 3],
     time: f32,
     breath: f32,
+    intensity: f32,
 ) {
     let to_c32 = |rgb: [f32; 3], a: f32| -> Color32 {
         Color32::from_rgba_unmultiplied(
@@ -970,7 +985,8 @@ fn paint_mesh_wave_fallback(
             (a * 255.0).clamp(0.0, 255.0) as u8,
         )
     };
-    let dim = rect.width().max(rect.height());
+    // Normalized to logical 1280x800 reference so appearance stays consistent across displays.
+    let ref_dim = 1280.0_f32.min(rect.width().max(rect.height()) * 1.15);
     let draw_blob = |center: Pos2, radius: f32, col: Color32| {
         let mut mesh = Mesh::default();
         const SEGS: usize = 32;
@@ -997,35 +1013,45 @@ fn paint_mesh_wave_fallback(
     };
 
     if dark {
-        // Organic drifting multi-ring islands on #131416 when GLSL isn't available
+        let peak = [
+            cols[2][0] * 0.45 + 0.8471 * 0.55,
+            cols[2][1] * 0.45 + 0.9529 * 0.55,
+            cols[2][2] * 0.45 + 0.8627 * 0.55,
+        ];
+        let core = [
+            cols[2][0] * 0.28 + 0.9686 * 0.72,
+            cols[2][1] * 0.28 + 0.6980 * 0.72,
+            cols[2][2] * 0.28 + 0.4039 * 0.72,
+        ];
         let islands = [
             pos2(
-                rect.left() + rect.width() * (0.20 + 0.08 * (time * 0.45).sin()),
-                rect.top() + rect.height() * (0.24 + 0.07 * (time * 0.35).cos()),
+                rect.left() + rect.width() * (0.18 + 0.07 * (time * 0.45).sin()),
+                rect.top() + rect.height() * (0.22 + 0.06 * (time * 0.35).cos()),
             ),
             pos2(
-                rect.right() - rect.width() * (0.22 + 0.08 * (time * 0.40).cos()),
-                rect.bottom() - rect.height() * (0.24 + 0.08 * (time * 0.50).sin()),
+                rect.right() - rect.width() * (0.20 + 0.07 * (time * 0.40).cos()),
+                rect.bottom() - rect.height() * (0.22 + 0.07 * (time * 0.50).sin()),
             ),
             pos2(
-                rect.right() - rect.width() * (0.20 + 0.06 * (time * 0.55).sin()),
-                rect.top() + rect.height() * (0.22 + 0.06 * (time * 0.42).sin()),
+                rect.right() - rect.width() * (0.18 + 0.05 * (time * 0.55).sin()),
+                rect.top() + rect.height() * (0.20 + 0.05 * (time * 0.42).sin()),
             ),
         ];
         let ramp = [
-            (0.32, [0.298, 0.208, 0.871], 0.72), // #4C35DE indigo
-            (0.24, [0.306, 0.659, 0.871], 0.80), // #4EA8DE sky
-            (0.17, [0.486, 0.710, 0.094], 0.86), // #7CB518 olive
-            (0.11, [0.847, 0.953, 0.863], 0.90), // #D8F3DC mint
-            (0.06, [0.969, 0.698, 0.404], 0.92), // #F7B267 peach core
+            (0.28, cols[0], 0.70),
+            (0.21, cols[1], 0.78),
+            (0.15, cols[2], 0.84),
+            (0.10, peak, 0.88),
+            (0.05, core, 0.90),
         ];
         for center in islands {
             for (r_frac, rgb, a) in ramp {
-                draw_blob(center, dim * r_frac, to_c32(rgb, a * breath));
+                draw_blob(center, ref_dim * r_frac, to_c32(rgb, a * breath * intensity));
             }
         }
     } else {
-        let strength = 0.64 * breath;
+        let strength = 0.64 * breath * intensity;
+        let dim = rect.width().max(rect.height());
         let blobs = [
             (
                 pos2(

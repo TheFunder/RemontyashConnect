@@ -469,7 +469,7 @@ impl SettingsPage {
                 theme,
                 "\u{e771}",
                 "Градиент фона",
-                "7 фирменных Noise-градиентов (по умолчанию серый Graphite Core)",
+                "7 фирменных Noise-градиентов",
                 |ui| {
                     let current = crate::shell::status_fx::normalize_gradient_preset(&s.ui_theme_preset);
                     styled_combo(
@@ -479,6 +479,22 @@ impl SettingsPage {
                         crate::shell::status_fx::GRADIENT_PRESETS,
                         215.0,
                         |value| bridge.set_ui_theme_preset(value),
+                    );
+                },
+            );
+            setting_row(
+                ui,
+                theme,
+                "\u{e706}",
+                "Интенсивность фона",
+                "Яркость цветных областей и градиента",
+                |ui| {
+                    percent_slider(
+                        ui,
+                        theme,
+                        "bg-intensity",
+                        s.ui_transparency_strength,
+                        |value| bridge.set_ui_transparency_strength(value),
                     );
                 },
             );
