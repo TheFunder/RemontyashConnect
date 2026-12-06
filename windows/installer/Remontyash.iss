@@ -1,9 +1,9 @@
 #ifndef AppVersion
-#define AppVersion "1.0.6"
+#define AppVersion "1.0.7"
 #endif
 
 #ifndef VersionInfo
-#define VersionInfo "1.0.6.0"
+#define VersionInfo "1.0.7.0"
 #endif
 
 #ifndef SourceDir

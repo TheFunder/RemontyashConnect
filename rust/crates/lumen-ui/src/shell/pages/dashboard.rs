@@ -171,41 +171,60 @@ impl DashboardPage {
 
             let mut left_width = width;
             if show_rates {
+                let unit_size = theme.font_small as f32 + 1.0;
+                let num_size = theme.font_title as f32;
+                let unit_drop = (num_size - unit_size) * 1.079;
                 let columns = [
-                    ("↓", "Загрузка", metrics.down_bps),
-                    ("↑", "Выгрузка", metrics.up_bps),
+                    ("down", "↓", "Загрузка", metrics.down_bps),
+                    ("up", "↑", "Выгрузка", metrics.up_bps),
                 ]
-                .map(|(arrow, label, rate)| {
-                    let rate = if !connected {
+                .map(|(key, arrow, label, rate)| {
+                    let text = if !connected {
                         "0 B/s".to_string()
                     } else if metrics.traffic_available {
                         speed(rate)
                     } else {
                         "—".to_string()
                     };
-                    let (value, unit) = rate.split_once(' ').unwrap_or((rate.as_str(), ""));
-                    (
-                        widgets::galley(
-                            ui,
-                            &format!("{arrow} {}", tr(label, &[])),
-                            small_font.clone(),
-                            theme.text_muted,
-                        ),
-                        widgets::BigValue::new(ui, theme, value, unit, theme.font_title as f32),
-                    )
+                    let (value, unit) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+                    let label_g = widgets::galley(
+                        ui,
+                        &format!("{arrow} {}", tr(label, &[])),
+                        small_font.clone(),
+                        theme.text_muted,
+                    );
+                    let num_g = widgets::galley(ui, value, semibold(num_size), theme.text);
+                    let unit_g =
+                        widgets::galley(ui, unit, FontId::proportional(unit_size), theme.text_muted);
+                    let val_w = num_g.size().x + if unit.is_empty() { 0.0 } else { 6.0 + unit_g.size().x };
+                    let w = label_g.size().x.max(val_w);
+                    (key, rate, value.to_owned(), label_g, num_g, unit_g, w)
                 });
-                let column_width =
-                    |column: &(std::sync::Arc<egui::Galley>, widgets::BigValue)| {
-                        column.0.size().x.max(column.1.size().x)
-                    };
-                let total = column_width(&columns[0]) + 36.0 + column_width(&columns[1]);
+                let total = columns[0].6 + 36.0 + columns[1].6;
                 let mut x = rect.right() - 8.0 - total;
-                for column in &columns {
-                    let height = column.0.size().y + 2.0 + column.1.size().y;
+                for (key, rate, value, label_g, num_g, unit_g, col_w) in &columns {
+                    let height = label_g.size().y + 2.0 + num_g.size().y;
                     let y = rect.center().y - height / 2.0;
-                    painter.galley(pos2(x, y), column.0.clone(), theme.text_muted);
-                    column.1.paint(&painter, pos2(x, y + column.0.size().y + 2.0));
-                    x += column_width(column) + 36.0;
+                    painter.galley(pos2(x, y), label_g.clone(), theme.text_muted);
+                    let val_pos = pos2(x, y + label_g.size().y + 2.0);
+                    widgets::paint_odometer_text(
+                        ui,
+                        theme,
+                        Id::unique(("dashboard-rate-odo", *key)),
+                        val_pos,
+                        value,
+                        if connected { *rate } else { 0.0 },
+                        semibold(num_size),
+                        theme.text,
+                    );
+                    if !unit_g.is_empty() {
+                        painter.galley(
+                            pos2(val_pos.x + num_g.size().x + 6.0, val_pos.y + unit_drop),
+                            unit_g.clone(),
+                            theme.text_muted,
+                        );
+                    }
+                    x += *col_w + 36.0;
                 }
                 left_width = (width - total - 8.0 - 24.0).max(0.0);
             }
@@ -398,15 +417,23 @@ impl DashboardPage {
                         })
                         .collect();
                     let total_w = widths.iter().sum::<f32>()
-                        + (entries.len().saturating_sub(1) as f32) * 4.0;
+                        + (entries.len().saturating_sub(1) as f32) * 2.0
+                        + 6.0;
                     let (bar_rect, _) =
-                        ui.allocate_exact_size(vec2(total_w.max(1.0), 34.0), Sense::hover());
+                        ui.allocate_exact_size(vec2(total_w.max(1.0), 30.0), Sense::hover());
+                    widgets::bordered_rect(
+                        ui.painter(),
+                        bar_rect,
+                        15.0, // full pill height / 2
+                        Color32::from_black_alpha(if theme.dark { 64 } else { 14 }),
+                        theme.border_solid,
+                    );
                     let mut tab_rects = Vec::with_capacity(entries.len());
                     let mut active_idx = 0usize;
-                    let mut tx = bar_rect.left();
+                    let mut tx = bar_rect.left() + 3.0;
                     for (idx, ((group, _), w)) in entries.iter().zip(&widths).enumerate() {
-                        let r = Rect::from_min_size(pos2(tx, bar_rect.top() + 2.0), vec2(*w, 30.0));
-                        tx += *w + 4.0;
+                        let r = Rect::from_min_size(pos2(tx, bar_rect.top() + 3.0), vec2(*w, 24.0));
+                        tx += *w + 2.0;
                         if *group == current {
                             active_idx = idx;
                         }
@@ -439,15 +466,15 @@ impl DashboardPage {
                         let (glass_fill, glass_rim) = if theme.dark {
                             (
                                 Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 46),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 44),
                             )
                         } else {
                             (
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 215),
                                 Color32::from_rgba_unmultiplied(15, 23, 42, 30),
                             )
                         };
-                        widgets::bordered_rect(ui.painter(), capsule, 14.0, glass_fill, glass_rim);
+                        widgets::bordered_rect(ui.painter(), capsule, 12.0, glass_fill, glass_rim);
                     }
                     for ((group, label), rect) in entries.iter().zip(tab_rects) {
                         let id = Id::unique(("dashboard-group-tab", *group));
@@ -813,9 +840,35 @@ impl DashboardPage {
                 ui.set_min_height(STAT_CARD_HEIGHT - 24.0);
                 ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
                 widgets::section_title(ui, theme, &tr("Сессия", &[]));
-                let total = bytes(bridge.session_traffic_total() as f64);
+                let total_bytes = bridge.session_traffic_total() as f64;
+                let total = bytes(total_bytes);
                 let (value, unit) = total.split_once(' ').unwrap_or((total.as_str(), ""));
-                widgets::BigValue::new(ui, theme, value, unit, theme.font_title as f32).show(ui);
+                let num_size = theme.font_title as f32;
+                let unit_size = theme.font_small as f32 + 1.0;
+                let num_g = widgets::galley(ui, value, semibold(num_size), theme.text);
+                let unit_g = widgets::galley(ui, unit, FontId::proportional(unit_size), theme.text_muted);
+                let (val_rect, _) = ui.allocate_exact_size(
+                    vec2(num_g.size().x + 6.0 + unit_g.size().x, num_g.size().y),
+                    Sense::hover(),
+                );
+                widgets::paint_odometer_text(
+                    ui,
+                    theme,
+                    Id::unique("dashboard-session-odo"),
+                    val_rect.min,
+                    value,
+                    total_bytes,
+                    semibold(num_size),
+                    theme.text,
+                );
+                ui.painter().galley(
+                    pos2(
+                        val_rect.left() + num_g.size().x + 6.0,
+                        val_rect.top() + (num_size - unit_size) * 1.079,
+                    ),
+                    unit_g,
+                    theme.text_muted,
+                );
                 let summary = widgets::elided(
                     ui,
                     &format!(
@@ -877,7 +930,11 @@ impl DashboardPage {
                 .id_salt("dashboard-process-traffic")
                 .max_height(body_height)
                 .auto_shrink([false, false])
-                .show_rows(ui, 26.0, rows.len(), |ui, range| {
+                .show(ui, |ui| {
+                    let row_pitch = 30.0_f32;
+                    let total_h = (rows.len() as f32 * row_pitch).max(1.0);
+                    let (list_rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), total_h), Sense::hover());
                     let font = FontId::proportional(theme.font_small as f32 + 1.0);
                     let vpn_connected = bridge.connected() && !bridge.transition_busy();
                     let row_peak = rows
@@ -885,10 +942,24 @@ impl DashboardPage {
                         .map(|r| r.total)
                         .fold(self.app_peak, f64::max)
                         .max(1.0);
-                    for row in &rows[range] {
+                    for (idx, row) in rows.iter().enumerate() {
+                        let target_y = idx as f32 * row_pitch;
+                        let smooth_y = motion::follow(
+                            ui.ctx(),
+                            theme,
+                            Id::unique(("dashboard-process-row-y", &row.name)),
+                            target_y,
+                            240.0,
+                            motion::ease_out_cubic,
+                        );
+                        let rect = Rect::from_min_size(
+                            pos2(list_rect.left(), list_rect.top() + smooth_y),
+                            vec2(list_rect.width(), 26.0),
+                        );
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
                         let name = row.name.rsplit(['/', '\\']).next().unwrap_or(&row.name);
-                        let (rect, _) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
                         let right = rect.right() - 8.0;
                         ui.painter().text(
                             pos2(rect.left() + 2.0, rect.center().y),
@@ -915,9 +986,14 @@ impl DashboardPage {
                         };
                         let total = widgets::galley(ui, &summary, font.clone(), theme.text_muted);
                         let stat_w = total.size().x.max(82.0);
-                        ui.painter().galley(
+                        widgets::paint_odometer_text(
+                            ui,
+                            theme,
+                            Id::unique(("dashboard-process-stat-odo", &row.name)),
                             pos2(right - total.size().x, rect.center().y - total.size().y / 2.0),
-                            total,
+                            &summary,
+                            row.total + rate,
+                            font.clone(),
                             theme.text_muted,
                         );
                         let bar = Rect::from_min_max(
@@ -939,8 +1015,8 @@ impl DashboardPage {
                             theme,
                             Id::unique(("dashboard-process-bar", &row.name)),
                             bar.width() * ratio,
-                            theme.anim_fast as f32,
-                            motion::linear,
+                            240.0,
+                            motion::ease_out_cubic,
                         );
                         if fill > 1.0 {
                             let (c0, c1) = if vpn_connected {
@@ -1013,22 +1089,22 @@ fn mode_switch(ui: &mut Ui, theme: &Theme, mode: &str, busy: bool) -> Option<&'s
             widgets::galley(ui, label, font, theme.text).size().x.ceil() + 24.0
         })
         .collect();
-    let total = widths.iter().sum::<f32>() + 2.0 * 2.0 + 4.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(total, 32.0), Sense::hover());
+    let total = widths.iter().sum::<f32>() + 4.0 + 6.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 30.0), Sense::hover());
     let dim = if busy { 0.6 } else { 1.0 };
     widgets::bordered_rect(
         ui.painter(),
         rect,
-        6.0,
-        Color32::from_black_alpha(if theme.dark { 46 } else { 10 }).gamma_multiply(dim),
+        15.0, // narrow pill track (height / 2)
+        Color32::from_black_alpha(if theme.dark { 64 } else { 14 }).gamma_multiply(dim),
         theme.border_solid.gamma_multiply(dim),
     );
     let mut picked = None;
-    let mut x = rect.left() + 2.0;
+    let mut x = rect.left() + 3.0;
     let mut button_rects = Vec::with_capacity(entries.len());
     let mut active_idx = 0usize;
     for (idx, ((key, _), width)) in entries.iter().zip(&widths).enumerate() {
-        let button = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(*width, 28.0));
+        let button = Rect::from_min_size(pos2(x, rect.top() + 3.0), vec2(*width, 24.0));
         x += *width + 2.0;
         if *key == mode {
             active_idx = idx;
@@ -1036,7 +1112,7 @@ fn mode_switch(ui: &mut Ui, theme: &Theme, mode: &str, busy: bool) -> Option<&'s
         button_rects.push(button);
     }
 
-    // ColorOS 17 Living Flow: ONE shared air-glass capsule gliding via SpringAnimation (3.5 / 0.28)
+    // ColorOS 17 Living Flow: ONE shared full-pill air-glass capsule gliding via SpringAnimation (3.5 / 0.28)
     // with subtle velocity stretch in motion (no width layout reflow).
     if let Some(target_rect) = button_rects.get(active_idx).copied() {
         let ctx = ui.ctx().clone();
@@ -1052,19 +1128,19 @@ fn mode_switch(ui: &mut Ui, theme: &Theme, mode: &str, busy: bool) -> Option<&'s
         );
         let (glass_fill, glass_rim) = if theme.dark {
             (
-                Color32::from_rgba_unmultiplied(255, 255, 255, 21), // ~0.08
-                Color32::from_rgba_unmultiplied(255, 255, 255, 41), // ~0.16
+                Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 44),
             )
         } else {
             (
-                Color32::from_rgba_unmultiplied(255, 255, 255, 195),
-                Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 215),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 30),
             )
         };
         widgets::bordered_rect(
             ui.painter(),
             capsule,
-            5.0,
+            12.0, // capsule height / 2
             glass_fill.gamma_multiply(dim),
             glass_rim.gamma_multiply(dim),
         );
@@ -1076,7 +1152,7 @@ fn mode_switch(ui: &mut Ui, theme: &Theme, mode: &str, busy: bool) -> Option<&'s
         if !active && response.hovered() {
             ui.painter().rect_filled(
                 button,
-                5.0,
+                12.0,
                 Color32::from_white_alpha(if theme.dark { 10 } else { 80 }).gamma_multiply(dim),
             );
         }

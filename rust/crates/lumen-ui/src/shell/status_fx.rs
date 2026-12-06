@@ -124,8 +124,8 @@ void main() {
     float edge_mask = smoothstep(0.24, 0.96, radial);
     float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
 
-    vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark); // #F3F5F9 / #131416
-    float mix_strength = mix(0.72, 0.78, u_dark);
+    vec3 base = mix(vec3(0.894, 0.929, 0.961), vec3(0.0353, 0.0392, 0.0510), u_dark); // #E4EDF5 / #090A0D
+    float mix_strength = mix(0.76, 0.28, u_dark);
     vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
 
     // Crispy 1:1 physical-pixel monochrome film grain:
@@ -187,8 +187,8 @@ void main() {
     float radial = length(centered);
     float edge_mask = smoothstep(0.24, 0.96, radial);
     float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
-    vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark);
-    float mix_strength = mix(0.72, 0.78, u_dark);
+    vec3 base = mix(vec3(0.894, 0.929, 0.961), vec3(0.0353, 0.0392, 0.0510), u_dark);
+    float mix_strength = mix(0.76, 0.28, u_dark);
     vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
     float h = hash12(floor(gl_FragCoord.xy));
     float g_dark  = (h - 0.5) * u_grain;
@@ -323,11 +323,11 @@ impl StatusFx {
                     [0.882, 0.114, 0.282], // #E11D48
                 ],
                 StatusMode::Idle => match normalize_gradient_preset(preset) {
-                    // Light default: vivid violet (#8B5CF6) -> sky blue (#38BDF8) -> emerald (#10B981)
+                    // Light default: vivid emerald (#059669) -> ocean blue (#0284C7) -> indigo (#4F46E5)
                     "wrapped" => [
-                        [0.545, 0.361, 0.965], // #8B5CF6
-                        [0.220, 0.741, 0.973], // #38BDF8
-                        [0.063, 0.725, 0.506], // #10B981
+                        [0.020, 0.588, 0.412], // #059669
+                        [0.008, 0.518, 0.780], // #0284C7
+                        [0.310, 0.275, 0.898], // #4F46E5
                     ],
                     "graphite" => [
                         [0.820, 0.847, 0.894],
@@ -364,60 +364,60 @@ impl StatusFx {
         }
 
         match mode {
-            // Connecting: warm amber (#D97706) -> golden yellow (#FACC15) -> deep amber
+            // Connecting: delicate dark amber-gold in Spotify dark theme
             StatusMode::Connecting => [
-                [0.851, 0.467, 0.024], // #D97706
-                [0.980, 0.800, 0.082], // #FACC15
-                [0.706, 0.325, 0.035], // #B45309
+                [0.420, 0.235, 0.024],
+                [0.480, 0.360, 0.045],
+                [0.310, 0.160, 0.025],
             ],
-            // Connected: emerald (#059669) -> cyan-blue (#06B6D4) -> lime accent (#65A30D)
+            // Connected: delicate low-brightness Spotify emerald / teal
             StatusMode::Connected => [
-                [0.020, 0.588, 0.412], // #059669
-                [0.024, 0.714, 0.831], // #06B6D4
-                [0.396, 0.639, 0.051], // #65A30D
+                [0.024, 0.302, 0.212], // muted deep emerald
+                [0.020, 0.314, 0.369], // muted deep teal
+                [0.106, 0.255, 0.125], // dark sage
             ],
-            // Error: muted crimson (non-acid)
+            // Error: muted crimson
             StatusMode::Error => [
-                [0.725, 0.220, 0.259], // #B93842
-                [0.863, 0.298, 0.345], // #DC4C58
-                [0.498, 0.114, 0.157], // #7F1D28
+                [0.451, 0.125, 0.153],
+                [0.549, 0.165, 0.196],
+                [0.298, 0.075, 0.098],
             ],
             StatusMode::Idle => match normalize_gradient_preset(preset) {
-                // Default Spotify Wrapped: #5B21B6 -> #3B82F6 -> #0D9488 / #4D7C0F
+                // Default Dark: subtle Spotify-style deep graphite & emerald-slate sheen
                 "wrapped" => [
-                    [0.357, 0.129, 0.714], // #5B21B6
-                    [0.231, 0.510, 0.965], // #3B82F6
-                    [0.051, 0.580, 0.533], // #0D9488
+                    [0.055, 0.145, 0.125],
+                    [0.065, 0.115, 0.165],
+                    [0.045, 0.175, 0.135],
                 ],
                 "graphite" => [
-                    [0.306, 0.333, 0.384],
-                    [0.220, 0.243, 0.282],
-                    [0.380, 0.412, 0.467],
+                    [0.145, 0.161, 0.188],
+                    [0.106, 0.118, 0.141],
+                    [0.184, 0.204, 0.235],
                 ],
                 "matrix" => [
-                    [0.082, 0.455, 0.345],
-                    [0.067, 0.380, 0.455],
-                    [0.227, 0.490, 0.180],
+                    [0.045, 0.220, 0.165],
+                    [0.035, 0.180, 0.220],
+                    [0.100, 0.240, 0.085],
                 ],
                 "bios" => [
-                    [0.145, 0.282, 0.580],
-                    [0.125, 0.412, 0.620],
-                    [0.216, 0.275, 0.455],
+                    [0.070, 0.140, 0.290],
+                    [0.060, 0.200, 0.310],
+                    [0.105, 0.135, 0.225],
                 ],
                 "thermal" => [
-                    [0.620, 0.353, 0.165],
-                    [0.710, 0.490, 0.180],
-                    [0.480, 0.235, 0.196],
+                    [0.310, 0.175, 0.082],
+                    [0.355, 0.245, 0.090],
+                    [0.240, 0.118, 0.098],
                 ],
                 "cyberdeck" => [
-                    [0.478, 0.196, 0.580],
-                    [0.133, 0.478, 0.580],
-                    [0.620, 0.243, 0.478],
+                    [0.239, 0.098, 0.290],
+                    [0.067, 0.239, 0.290],
+                    [0.310, 0.122, 0.239],
                 ],
                 _ => [
-                    [0.290, 0.388, 0.502],
-                    [0.220, 0.325, 0.435],
-                    [0.376, 0.475, 0.569],
+                    [0.135, 0.185, 0.245],
+                    [0.105, 0.155, 0.215],
+                    [0.175, 0.225, 0.275],
                 ],
             },
         }
@@ -611,12 +611,12 @@ impl StatusFx {
         if !rect.is_positive() {
             return;
         }
-        // Milky-pearl (#F3F5F9) or charcoal (#131416) fallback behind callback,
+        // Cool pearl (#E4EDF5) or deep near-black (#090A0D) fallback behind callback,
         // plus a GPU-independent Mesh wave + 1:1 grain fallback if GLSL isn't available.
         let fallback_bg = if theme.dark {
-            Color32::from_rgb(19, 20, 22) // #131416
+            Color32::from_rgb(9, 10, 13) // #090A0D
         } else {
-            Color32::from_rgb(243, 245, 249) // #F3F5F9
+            Color32::from_rgb(228, 237, 245) // #E4EDF5
         };
         painter.rect_filled(rect, 0.0, fallback_bg);
 
@@ -635,7 +635,7 @@ impl StatusFx {
         // if any driver ever skips the GLSL callback, animated waves still show!
         paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath);
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
-        let grain = if theme.dark { 0.105_f32 } else { 0.035_f32 }; // 1:1 grain (0.105 dark / 0.035 delicate light)
+        let grain = if theme.dark { 0.065_f32 } else { 0.045_f32 }; // delicate 1:1 grain
         let shader = Arc::clone(&self.shader);
         let attempted = Arc::clone(&self.shader_attempted);
 
@@ -872,7 +872,7 @@ fn paint_mesh_wave_fallback(
             (a * 255.0).clamp(0.0, 255.0) as u8,
         )
     };
-    let strength = (if dark { 0.62 } else { 0.56 }) * breath;
+    let strength = (if dark { 0.24 } else { 0.64 }) * breath;
     let dim = rect.width().max(rect.height());
     let blobs = [
         (
@@ -953,7 +953,7 @@ fn paint_mesh_wave_fallback(
         noise_id,
         rect,
         uv,
-        Color32::from_white_alpha(if dark { 22 } else { 14 }),
+        Color32::from_white_alpha(if dark { 14 } else { 18 }),
     );
 }
 

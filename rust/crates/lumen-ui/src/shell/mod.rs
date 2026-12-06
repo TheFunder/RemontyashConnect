@@ -469,24 +469,24 @@ impl ShellApp {
         t.radius = 18;
         t.radius_small = 10;
         if t.dark {
-            t.card = Color32::from_rgba_unmultiplied(15, 17, 21, 133); // rgba(15, 17, 21, 0.52)
-            t.card_hover = Color32::from_rgba_unmultiplied(24, 28, 36, 160);
-            t.border_solid = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
-            t.divider = Color32::from_rgba_unmultiplied(255, 255, 255, 20);
-            t.flyout = Color32::from_rgba_unmultiplied(16, 18, 24, 236);
-            t.flyout_border = Color32::from_rgba_unmultiplied(255, 255, 255, 36);
-            t.control_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 15);
-            t.control_fill_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 26);
-            t.control_fill_pressed = Color32::from_rgba_unmultiplied(255, 255, 255, 10);
+            t.card = Color32::from_rgba_unmultiplied(14, 16, 20, 204); // rgba(14, 16, 20, 0.80)
+            t.card_hover = Color32::from_rgba_unmultiplied(22, 25, 32, 218);
+            t.border_solid = Color32::from_rgba_unmultiplied(255, 255, 255, 20); // rgba(255, 255, 255, 0.08)
+            t.divider = Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+            t.flyout = Color32::from_rgba_unmultiplied(16, 18, 24, 240);
+            t.flyout_border = Color32::from_rgba_unmultiplied(255, 255, 255, 32);
+            t.control_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 14);
+            t.control_fill_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 24);
+            t.control_fill_pressed = Color32::from_rgba_unmultiplied(255, 255, 255, 9);
         } else {
-            t.card = Color32::from_rgba_unmultiplied(255, 255, 255, 173); // rgba(255, 255, 255, 0.68) frosted white glass
-            t.card_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 206);
-            t.border_solid = Color32::from_rgba_unmultiplied(15, 23, 42, 22);
-            t.divider = Color32::from_rgba_unmultiplied(15, 23, 42, 18);
-            t.flyout = Color32::from_rgba_unmultiplied(249, 251, 255, 240);
-            t.flyout_border = Color32::from_rgba_unmultiplied(15, 23, 42, 30);
-            t.control_fill = Color32::from_rgba_unmultiplied(15, 23, 42, 10);
-            t.control_fill_hover = Color32::from_rgba_unmultiplied(15, 23, 42, 18);
+            t.card = Color32::from_rgba_unmultiplied(255, 255, 255, 189); // rgba(255, 255, 255, 0.74) frosted light glass
+            t.card_hover = Color32::from_rgba_unmultiplied(255, 255, 255, 216);
+            t.border_solid = Color32::from_rgba_unmultiplied(15, 23, 42, 28);
+            t.divider = Color32::from_rgba_unmultiplied(15, 23, 42, 20);
+            t.flyout = Color32::from_rgba_unmultiplied(249, 251, 255, 242);
+            t.flyout_border = Color32::from_rgba_unmultiplied(15, 23, 42, 32);
+            t.control_fill = Color32::from_rgba_unmultiplied(15, 23, 42, 12);
+            t.control_fill_hover = Color32::from_rgba_unmultiplied(15, 23, 42, 20);
         }
         t
     }

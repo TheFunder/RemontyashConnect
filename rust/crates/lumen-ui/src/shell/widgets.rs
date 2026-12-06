@@ -220,7 +220,7 @@ fn rounded_rect_perimeter(rect: Rect, radius: f32) -> Vec<egui::Pos2> {
             rect.left_bottom(),
         ];
     }
-    const SEGS: usize = 6;
+    const SEGS: usize = 10;
     let mut pts = Vec::with_capacity((SEGS + 1) * 4);
     let corners = [
         (
@@ -294,7 +294,7 @@ fn liquid_card_shapes(
         //    behind this card's screen position, clipped strictly to the rounded contour.
         if let Some(backdrop) = current_frosted_backdrop(ctx) {
             let screen = ctx.viewport_rect();
-            let tint_alpha: u8 = if dark { 20 } else { 28 };
+            let tint_alpha: u8 = if dark { 10 } else { 22 };
             let mut mesh = Mesh::default();
             mesh.vertices.reserve(inner_pts.len() + 1);
             mesh.indices.reserve(inner_pts.len() * 3);
@@ -317,40 +317,10 @@ fn liquid_card_shapes(
             shapes.push(Shape::mesh(mesh));
         }
 
-        // 3. Soft internal top-light frost sheen clipped strictly to the full rounded contour
-        //    (smoothly fades out by 35% of card height — zero corner step or bottom edge).
-        let sheen_alpha: f32 = if dark { 14.0 } else { 54.0 };
-        let mut sheen_mesh = Mesh::default();
-        sheen_mesh.vertices.reserve(inner_pts.len() + 1);
-        sheen_mesh.indices.reserve(inner_pts.len() * 3);
-        let h_inv = 1.0 / inner.height().max(1.0);
-        let sheen_color = |y: f32| -> Color32 {
-            let v = ((y - inner.top()) * h_inv).clamp(0.0, 1.0);
-            let k = (1.0 - (v / 0.42).clamp(0.0, 1.0)).powi(2);
-            Color32::from_rgba_unmultiplied(255, 255, 255, (sheen_alpha * k).round() as u8)
-        };
-        sheen_mesh.vertices.push(Vertex {
-            pos: inner.center(),
-            uv: egui::epaint::WHITE_UV,
-            color: sheen_color(inner.center().y),
-        });
-        for &p in &inner_pts {
-            sheen_mesh.vertices.push(Vertex {
-                pos: p,
-                uv: egui::epaint::WHITE_UV,
-                color: sheen_color(p.y),
-            });
-        }
-        for i in 0..count {
-            let next = (i + 1) % count;
-            sheen_mesh.add_triangle(0, 1 + i, 1 + next);
-        }
-        shapes.push(Shape::mesh(sheen_mesh));
-
-        // 4. Rounded-clipped 1:1 physical-pixel micro-grain texture (never overhangs corners).
+        // 3. Rounded-clipped 1:1 physical-pixel micro-grain texture (never overhangs corners).
         let noise_id = card_noise_texture(ctx);
         let ppp = ctx.pixels_per_point();
-        let grain_tint = Color32::from_white_alpha(if dark { 8 } else { 6 });
+        let grain_tint = Color32::from_white_alpha(if dark { 6 } else { 5 });
         let mut grain_mesh = Mesh::with_texture(noise_id);
         grain_mesh.vertices.reserve(inner_pts.len() + 1);
         grain_mesh.indices.reserve(inner_pts.len() * 3);
@@ -373,20 +343,20 @@ fn liquid_card_shapes(
         }
         shapes.push(Shape::mesh(grain_mesh));
 
-        // 5. Optional hover wash.
+        // 4. Optional hover wash.
         if let Some(overlay) = hover_overlay {
             shapes.push(Shape::rect_filled(inner, inner_r, overlay));
         }
 
-        // 6. Single continuous closed 1px specular border ring around the exact rounded contour.
-        //    Smoothly transitions from bright top specular highlight around the top corner arcs
-        //    down to the subtle base border at the bottom — zero corner fold or step artifact.
+        // 5. Single continuous closed 1px specular border ring around the exact rounded contour.
+        //    Smoothly transitions from subtle top specular rim around the top corner arcs
+        //    down to the base border at the bottom — zero corner fold or triangle artifact.
         let outer_pts = rounded_rect_perimeter(rect, radius);
         if outer_pts.len() == inner_pts.len() && !outer_pts.is_empty() {
             let rim_top = if dark {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 46)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 28)
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 215)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 185)
             };
             let h_inv = 1.0 / rect.height().max(1.0);
             let n = outer_pts.len() as u32;
@@ -515,6 +485,80 @@ pub(crate) fn section_title(ui: &mut Ui, theme: &Theme, text: &str) -> Response 
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, theme.text);
     response
+}
+
+pub(crate) fn paint_odometer_text(
+    ui: &Ui,
+    theme: &Theme,
+    id: Id,
+    pos: egui::Pos2,
+    text: &str,
+    numeric_value: f64,
+    font: FontId,
+    color: Color32,
+) {
+    #[derive(Clone)]
+    struct OdometerState {
+        prev: String,
+        cur: String,
+        last_val: f64,
+        dir: f32,
+        started_at: f64,
+    }
+
+    let now = ui.ctx().input(|i| i.time);
+    let anim_dur = if theme.anim_fast > 0 { 0.22 } else { 0.0 };
+    let (prev, cur, dir, t) = ui.ctx().data_mut(|d| {
+        let state = d.get_temp_mut_or_insert_with(id, || OdometerState {
+            prev: text.to_owned(),
+            cur: text.to_owned(),
+            last_val: numeric_value,
+            dir: 1.0,
+            started_at: now - 1.0,
+        });
+        if state.cur != text {
+            state.dir = if numeric_value >= state.last_val { 1.0 } else { -1.0 };
+            state.prev = std::mem::replace(&mut state.cur, text.to_owned());
+            state.last_val = numeric_value;
+            state.started_at = now;
+        }
+        let t = if anim_dur <= 0.0 {
+            1.0
+        } else {
+            ((now - state.started_at) / anim_dur).clamp(0.0, 1.0) as f32
+        };
+        (state.prev.clone(), state.cur.clone(), state.dir, t)
+    });
+
+    if t < 1.0 && motion::window_active(ui.ctx()) {
+        ui.ctx().request_repaint();
+    }
+
+    let cur_g = galley(ui, &cur, font.clone(), color);
+    let line_h = cur_g.size().y.max(14.0);
+    if t >= 1.0 || prev == cur {
+        ui.painter().galley(pos, cur_g, color);
+        return;
+    }
+
+    let prev_g = galley(ui, &prev, font, color);
+    let ease = motion::ease_out_cubic(t);
+    let slide = line_h * 0.72;
+    let clip = Rect::from_min_size(
+        pos2(pos.x - 4.0, pos.y - 2.0),
+        vec2(cur_g.size().x.max(prev_g.size().x) + 8.0, line_h + 4.0),
+    );
+    let clipped = ui.painter().with_clip_rect(ui.painter().clip_rect().intersect(clip));
+
+    // Old digits roll out (up when increasing, down when decreasing) and fade.
+    let old_y = pos.y - dir * slide * ease;
+    let old_col = color.gamma_multiply(1.0 - ease);
+    clipped.galley(pos2(pos.x, old_y), prev_g, old_col);
+
+    // New digits roll in from the opposite side and fade in.
+    let new_y = pos.y + dir * slide * (1.0 - ease);
+    let new_col = color.gamma_multiply(ease);
+    clipped.galley(pos2(pos.x, new_y), cur_g, new_col);
 }
 
 /// `BigValue`: a DemiBold number with a muted unit on the same baseline.

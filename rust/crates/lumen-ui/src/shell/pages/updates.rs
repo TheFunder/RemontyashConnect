@@ -139,7 +139,7 @@ impl AppUpdate {
                 &[],
             ),
             Phase::Checking => tr("Проверка обновлений...", &[]),
-            Phase::UpToDate => tr("У вас последняя версия", &[]),
+            Phase::UpToDate => tr("Установлена последняя версия", &[]),
             Phase::Available => {
                 let prefix = if self.downgrade {
                     "Доступен переход на v"
@@ -148,10 +148,13 @@ impl AppUpdate {
                 };
                 format!("{}{}", tr(prefix, &[]), self.target_version)
             }
-            _ if !self.state.message.is_empty() => tr(&self.state.message, &[]),
+            Phase::Error => tr(
+                "Не удалось проверить обновления. Проверьте подключение или повторите позже.",
+                &[],
+            ),
+            _ if !self.state.message.is_empty() => friendly_error(&self.state.message),
             Phase::Transferring => format!("{}{}%", tr("Загрузка: ", &[]), self.state.percent),
             Phase::Updated => tr("Обновление загружено. Перезапуск...", &[]),
-            Phase::Error => tr("Ошибка проверки обновлений", &[]),
         }
     }
 
@@ -300,15 +303,12 @@ impl UpdatesPage {
         let app = &self.app;
         let busy = app.state.phase.busy() || bridge.app_update_in_progress();
         card(ui, theme, bridge.app_name(), |ui| {
-            if let Some(channel) = version_and_channel(
+            version(
                 ui,
                 theme,
-                ("Текущая версия:", &format!("v{}", bridge.app_version())),
-                (&bridge.release_channel(), "prerelease"),
-                busy,
-            ) {
-                bridge.set_release_channel(channel);
-            }
+                "Текущая версия:",
+                &format!("v{}", bridge.app_version()),
+            );
             ui.label(
                 RichText::new("Автообновление из GitHub (TheFunder/RemontyashConnect) проверяется при каждом запуске.")
                     .size(theme.font_small as f32)
@@ -359,15 +359,7 @@ impl UpdatesPage {
         let xray_state = &xray_update.state;
         let xray_busy = xray_state.phase.busy();
         card(ui, theme, &tr("Ядра", &[]), |ui| {
-            if let Some(channel) = version_and_channel(
-                ui,
-                theme,
-                ("Xray:", &xray_update.version),
-                (&bridge.xray_release_channel(), "beta"),
-                xray_busy,
-            ) {
-                bridge.set_xray_release_channel(channel);
-            }
+            version(ui, theme, "Xray:", &xray_update.version);
             version(ui, theme, "sing-box:", &singbox_update.version);
 
             let message = match xray_state.phase {
@@ -384,7 +376,12 @@ impl UpdatesPage {
                         message
                     }
                 }
-                _ => tr(&xray_state.message, &[]),
+                Phase::UpToDate => tr("Установлена последняя версия", &[]),
+                Phase::Error => tr(
+                    "Не удалось проверить обновления. Проверьте подключение или повторите позже.",
+                    &[],
+                ),
+                _ => friendly_error(&xray_state.message),
             };
             status(
                 ui,
@@ -438,15 +435,7 @@ fn render_component(
     }
     card(ui, theme, &title, |ui| {
         if xray {
-            if let Some(channel) = version_and_channel(
-                ui,
-                theme,
-                ("Версия:", &update.version),
-                (&bridge.xray_release_channel(), "beta"),
-                busy,
-            ) {
-                bridge.set_xray_release_channel(channel);
-            }
+            version(ui, theme, "Версия:", &update.version);
         } else if component.key == "singbox" {
             version(ui, theme, "Версия:", &update.version);
             return;
@@ -470,7 +459,12 @@ fn render_component(
                     message
                 }
             }
-            _ => tr(&state.message, &[]),
+            Phase::UpToDate => tr("Установлена последняя версия", &[]),
+            Phase::Error => tr(
+                "Не удалось проверить обновления. Проверьте подключение или повторите позже.",
+                &[],
+            ),
+            _ => friendly_error(&state.message),
         };
         status(
             ui,
@@ -538,6 +532,25 @@ fn version(ui: &mut Ui, theme: &Theme, label: &str, version: &str) {
     );
 }
 
+fn friendly_error(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("error sending request")
+        || lower.contains("http")
+        || lower.contains("dns")
+        || lower.contains("timed out")
+        || lower.contains("connect")
+        || lower.contains("reqwest")
+        || lower.contains("tls")
+    {
+        return tr(
+            "Не удалось проверить обновления. Проверьте подключение или повторите позже.",
+            &[],
+        );
+    }
+    tr(raw, &[])
+}
+
+#[allow(dead_code)]
 fn version_and_channel(
     ui: &mut Ui,
     theme: &Theme,
@@ -576,6 +589,7 @@ fn version_and_channel(
     .inner
 }
 
+#[allow(dead_code)]
 fn channel_buttons(
     ui: &mut Ui,
     theme: &Theme,
