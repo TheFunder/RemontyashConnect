@@ -59,7 +59,7 @@ const PALETTE_ACCENTS: [(&str, &str); 12] = [
     ("vercel", "#111111"),
 ];
 
-const REPO_URL: &str = "https://github.com/remontyash/Remontyash";
+const REPO_URL: &str = "https://github.com/TheFunder/RemontyashConnect";
 const STEP_ROW: f32 = 52.0;
 const BAR_HEIGHT: f32 = 76.0;
 
@@ -579,7 +579,7 @@ impl Onboarding {
         );
         let inner = side.shrink(28.0);
 
-        let name = lay(ui, "Remontyash", semibold(px(theme, 20.0)), theme.text);
+        let name = lay(ui, "RemontyashConnect", semibold(px(theme, 18.0)), theme.text);
         let version = lay(
             ui,
             &format!("v{APP_VERSION}"),
@@ -2123,24 +2123,26 @@ fn chip(ui: &mut Ui, theme: &Theme, rect: Rect, id: Id, label: &str, selected: b
 
 // ── brand ───────────────────────────────────────────────────────────────
 
-/// `RemontyashMark`: the "L" polygon wiped in top to bottom.
-fn lumen_mark(painter: &Painter, rect: Rect, ink: Color32, level: f32) {
-    let k = rect.width() / 100.0;
-    let at = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+/// RemontyashConnect brand mark: rounded dark badge + emerald-cyan "R" wiped in top to bottom.
+fn lumen_mark(painter: &Painter, rect: Rect, _ink: Color32, level: f32) {
     let reveal = rect.top() + rect.height() * (level * 1.25).min(1.0);
     let clip = Rect::from_min_max(rect.min, pos2(rect.right(), reveal)).intersect(painter.clip_rect());
     let painter = painter.with_clip_rect(clip);
-    // The concave outline is split into a stem and a foot (both convex).
-    painter.add(Shape::convex_polygon(
-        vec![at(24.0, 24.0), at(37.5, 10.0), at(37.5, 75.0), at(24.0, 75.0)],
-        ink,
-        Stroke::NONE,
-    ));
-    painter.add(Shape::convex_polygon(
-        vec![at(24.0, 74.0), at(85.0, 74.0), at(72.5, 87.5), at(24.0, 87.5)],
-        ink,
-        Stroke::NONE,
-    ));
+    let radius = (rect.width() * 0.22).max(4.0);
+    painter.rect_filled(rect, radius, Color32::from_rgb(17, 19, 23));
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center() + vec2(0.0, 0.5),
+        egui::Align2::CENTER_CENTER,
+        "R",
+        semibold((rect.height() * 0.66).max(12.0)),
+        Color32::from_rgb(16, 208, 168),
+    );
 }
 
 // ── cards ───────────────────────────────────────────────────────────────

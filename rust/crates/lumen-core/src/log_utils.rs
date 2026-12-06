@@ -228,7 +228,7 @@ fn humanize(body: &str, level: &str) -> (String, String, String) {
     if any_in(&low, &["permission denied", "access is denied", "отказано в доступе"]) {
         return pair(
             "Windows не разрешила выполнить операцию.",
-            "Перезапустите Lumen от имени администратора. ",
+            "Перезапустите RemontyashConnect от имени администратора. ",
         );
     }
     if low.contains("no such host") || (low.contains("dns") && any_in(&low, &["failed", "timeout", "deadline"])) {

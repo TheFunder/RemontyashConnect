@@ -63,9 +63,9 @@ const RISE_DURATION: f64 = 0.45;
 const FADE_OUT_START: f64 = 3.05;
 
 const VERT_SRC: &str = r#"#version 330 core
+layout(location = 0) in vec2 a_pos;
 void main() {
-    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4(a_pos, 0.0, 1.0);
 }
 "#;
 
@@ -141,9 +141,9 @@ void main() {
 "#;
 
 const VERT_SRC_130: &str = r#"#version 130
+in vec2 a_pos;
 void main() {
-    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4(a_pos, 0.0, 1.0);
 }
 "#;
 
@@ -201,6 +201,7 @@ void main() {
 struct WaveShaderProgram {
     program: glow::Program,
     vao: glow::VertexArray,
+    _vbo: glow::Buffer,
     u_resolution: Option<glow::UniformLocation>,
     u_time: Option<glow::UniformLocation>,
     u_dark: Option<glow::UniformLocation>,
@@ -240,6 +241,7 @@ impl WaveShaderProgram {
             }
             gl.attach_shader(program, vert);
             gl.attach_shader(program, frag);
+            gl.bind_attrib_location(program, 0, "a_pos");
             gl.link_program(program);
             gl.detach_shader(program, vert);
             gl.detach_shader(program, frag);
@@ -250,6 +252,19 @@ impl WaveShaderProgram {
                 return None;
             }
             let vao = gl.create_vertex_array().ok()?;
+            let vbo = gl.create_buffer().ok()?;
+            let verts: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
+            let bytes: &[u8] = std::slice::from_raw_parts(
+                verts.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(&verts),
+            );
+            gl.bind_vertex_array(Some(vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
             Some(Self {
                 u_resolution: gl.get_uniform_location(program, "u_resolution"),
                 u_time: gl.get_uniform_location(program, "u_time"),
@@ -261,6 +276,7 @@ impl WaveShaderProgram {
                 u_col2: gl.get_uniform_location(program, "u_col2"),
                 program,
                 vao,
+                _vbo: vbo,
             })
         }
     }
@@ -614,9 +630,10 @@ impl StatusFx {
         } else {
             1.0
         };
-        if *self.shader_attempted.lock() && self.shader.lock().is_none() {
-            paint_mesh_wave_fallback(painter, rect, theme.dark, cols, now, breath);
-        }
+        // Always paint the animated Mesh wave gradient underneath the GLSL callback:
+        // when GLSL renders (opaque alpha=1.0), it cleanly replaces this layer;
+        // if any driver ever skips the GLSL callback, animated waves still show!
+        paint_mesh_wave_fallback(painter, rect, theme.dark, cols, now, breath);
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
         let grain = if theme.dark { 0.105_f32 } else { 0.035_f32 }; // 1:1 grain (0.105 dark / 0.035 delicate light)
         let shader = Arc::clone(&self.shader);
@@ -638,6 +655,8 @@ impl StatusFx {
             };
             let vp = info.viewport_in_pixels();
             unsafe {
+                gl.disable(glow::DEPTH_TEST);
+                gl.disable(glow::CULL_FACE);
                 gl.use_program(Some(prog.program));
                 gl.uniform_2_f32(
                     prog.u_resolution.as_ref(),
