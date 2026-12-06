@@ -1,0 +1,41 @@
+[package]
+name = "lumen-engines"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+lumen-core = { workspace = true }
+lumen-platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+serde_yaml = { workspace = true }
+tokio = { workspace = true }
+reqwest = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
+rand = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+zip = { workspace = true }
+tonic = { workspace = true }
+prost = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+windows = { workspace = true }
+percent-encoding = { workspace = true }
+winreg = { workspace = true }
+tempfile = "3"
+
+[dev-dependencies]
+# Enable the planner's fixture overrides only when building tests.
+lumen-engines = { path = ".", features = ["test-support"] }

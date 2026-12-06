@@ -1,0 +1,849 @@
+//! Signature RemontyashConnect visual identity:
+//! 1. **GLSL Spotify-Wrapped Concentric Wave + 1:1 Film Grain Shader** (`egui_glow`):
+//!    - Deep matte charcoal center (`#131416`) for effortless readability.
+//!    - Organic sinusoidal concentric color waves along the edges, smoothly
+//!      transitioning across statuses (`Idle`, `Connecting`, `Connected`, `Error`)
+//!      and selectable user presets.
+//!    - High-frequency monochrome film grain computed directly in GLSL from
+//!      `gl_FragCoord.xy` (`1px = 1px`, strength `0.105`, zero blur).
+//! 2. **Metro-Door Inward Perimeter Glow**:
+//!    - `Idle`: off (`opacity = 0`).
+//!    - `Connecting`: 2 smooth chasing amber (`#FFB800`) inward light pulses.
+//!    - `Connected` (strictly after real VPN connection or active `winws2.exe`):
+//!      clean, steady emerald (`#10B981`) inward perimeter glow.
+//!    - `Error`: 4-second bottom-to-top soft crimson lightbox sweep that fades out.
+//! 3. **Localized Inline Title-Bar Status** (via `lumen_core::i18n::tr`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui_glow::{self, glow};
+use egui::{
+    Color32, Context, FontId, Id, LayerId, Mesh, Order, PaintCallback, Painter, Pos2, Rect, Shape,
+    pos2,
+};
+use egui::epaint::Vertex;
+use lumen_core::i18n::tr;
+use parking_lot::Mutex;
+
+use super::theme::{Theme, semibold};
+
+/// 7 selectable background wave gradient presets in Settings.
+pub(crate) const GRADIENT_PRESETS: &[(&str, &str)] = &[
+    ("wrapped", "Spotify Wrapped"),
+    ("graphite", "Graphite Core"),
+    ("matrix", "Kernel Matrix"),
+    ("bios", "BIOS Midnight"),
+    ("thermal", "Thermal Throttling"),
+    ("cyberdeck", "Cyberdeck CRT"),
+    ("silicon", "Silicon Frost"),
+];
+
+pub(crate) fn normalize_gradient_preset(raw: &str) -> &'static str {
+    for &(id, _) in GRADIENT_PRESETS {
+        if raw.eq_ignore_ascii_case(id) {
+            return id;
+        }
+    }
+    "wrapped"
+}
+
+/// High-level visual status driving the GLSL wave colors, perimeter glow & title.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum StatusMode {
+    #[default]
+    Idle,
+    Connecting,
+    Connected,
+    Error,
+}
+
+const EVENT_DURATION: f64 = 4.0;
+const RISE_DURATION: f64 = 0.45;
+const FADE_OUT_START: f64 = 3.05;
+
+const VERT_SRC: &str = r#"#version 330 core
+void main() {
+    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+const FRAG_SRC: &str = r#"#version 330 core
+precision highp float;
+
+uniform vec2  u_resolution;
+uniform float u_time;
+uniform float u_dark;
+uniform float u_grain;
+uniform float u_breath;
+uniform vec3  u_col0;
+uniform vec3  u_col1;
+uniform vec3  u_col2;
+
+out vec4 frag_color;
+
+// High-frequency monochrome hash strictly per physical pixel (gl_FragCoord.xy).
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
+    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+
+    // Subtle organic coordinate distortion for Spotify-Wrapped topographic waves.
+    float t = u_time * 0.42;
+    vec2 warp = vec2(
+        sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
+        cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
+    );
+    vec2 wuv = uv + warp;
+
+    // Two opposing concentric wave emitters along top-left & bottom-right edges.
+    vec2 c1 = vec2(0.08, 0.94);
+    vec2 c2 = vec2(0.92, 0.06);
+    float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
+    float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
+
+    // Concentric smooth wave bands driven by sin(distance).
+    float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
+    float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
+    float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
+
+    // Three-stop rich gradient across the concentric wave bands.
+    vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
+    grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
+
+    // Keep the center deep matte charcoal (#131416) in dark mode or milky-pearl (#F3F5F9) in light mode
+    // so cards & text read crisply; let lush concentric waves hug the outer edges & corners.
+    vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
+    float radial = length(centered);
+    float edge_mask = smoothstep(0.24, 0.96, radial);
+    float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
+
+    vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark); // #F3F5F9 / #131416
+    float mix_strength = mix(0.62, 0.78, u_dark);
+    vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
+
+    // Crispy 1:1 physical-pixel monochrome film grain:
+    // - Dark mode: centered ±grain over deep charcoal & waves.
+    // - Light mode: delicate dark micro-grain (~0.035) over milky-pearl & pastel waves.
+    float h = hash12(floor(gl_FragCoord.xy));
+    float g_dark  = (h - 0.5) * u_grain;
+    float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
+    color = clamp(color + vec3(mix(g_light, g_dark, u_dark)), 0.0, 1.0);
+
+    frag_color = vec4(color, 1.0);
+}
+"#;
+
+struct WaveShaderProgram {
+    program: glow::Program,
+    vao: glow::VertexArray,
+    u_resolution: Option<glow::UniformLocation>,
+    u_time: Option<glow::UniformLocation>,
+    u_dark: Option<glow::UniformLocation>,
+    u_grain: Option<glow::UniformLocation>,
+    u_breath: Option<glow::UniformLocation>,
+    u_col0: Option<glow::UniformLocation>,
+    u_col1: Option<glow::UniformLocation>,
+    u_col2: Option<glow::UniformLocation>,
+}
+
+impl WaveShaderProgram {
+    unsafe fn compile(gl: &glow::Context) -> Option<Self> {
+        use glow::HasContext as _;
+        unsafe {
+            let program = gl.create_program().ok()?;
+            let vert = gl.create_shader(glow::VERTEX_SHADER).ok()?;
+            gl.shader_source(vert, VERT_SRC);
+            gl.compile_shader(vert);
+            if !gl.get_shader_compile_status(vert) {
+                gl.delete_shader(vert);
+                gl.delete_program(program);
+                return None;
+            }
+            let frag = gl.create_shader(glow::FRAGMENT_SHADER).ok()?;
+            gl.shader_source(frag, FRAG_SRC);
+            gl.compile_shader(frag);
+            if !gl.get_shader_compile_status(frag) {
+                gl.delete_shader(vert);
+                gl.delete_shader(frag);
+                gl.delete_program(program);
+                return None;
+            }
+            gl.attach_shader(program, vert);
+            gl.attach_shader(program, frag);
+            gl.link_program(program);
+            gl.detach_shader(program, vert);
+            gl.detach_shader(program, frag);
+            gl.delete_shader(vert);
+            gl.delete_shader(frag);
+            if !gl.get_program_link_status(program) {
+                gl.delete_program(program);
+                return None;
+            }
+            let vao = gl.create_vertex_array().ok()?;
+            Some(Self {
+                u_resolution: gl.get_uniform_location(program, "u_resolution"),
+                u_time: gl.get_uniform_location(program, "u_time"),
+                u_dark: gl.get_uniform_location(program, "u_dark"),
+                u_grain: gl.get_uniform_location(program, "u_grain"),
+                u_breath: gl.get_uniform_location(program, "u_breath"),
+                u_col0: gl.get_uniform_location(program, "u_col0"),
+                u_col1: gl.get_uniform_location(program, "u_col1"),
+                u_col2: gl.get_uniform_location(program, "u_col2"),
+                program,
+                vao,
+            })
+        }
+    }
+}
+
+/// Persistent per-window state for GLSL shader handle, color transitions & timers.
+#[derive(Default)]
+pub(super) struct StatusFx {
+    shader: Arc<Mutex<Option<WaveShaderProgram>>>,
+    shader_attempted: Arc<Mutex<bool>>,
+    blended_cols: Option<[[f32; 3]; 3]>,
+    last_time: Option<f64>,
+    last_mode: StatusMode,
+    last_message: String,
+    event_mode: StatusMode,
+    event_started_at: Option<f64>,
+    event_label: String,
+    connected_fade: f32,
+    connected_since: Option<f64>,
+}
+
+impl StatusFx {
+    /// 3-stop normalized RGB (`0..1`) palette for Idle preset or active status,
+    /// adapted to both Dark (rich neon/deep waves) and Light (airy pastel waves).
+    fn target_palette(mode: StatusMode, preset: &str, dark: bool) -> [[f32; 3]; 3] {
+        if !dark {
+            return match mode {
+                // Light Connecting: warm cream-amber (#FDE68A) -> soft apricot (#FDBA74) -> pale gold
+                StatusMode::Connecting => [
+                    [0.992, 0.902, 0.541], // #FDE68A
+                    [0.992, 0.729, 0.455], // #FDBA74
+                    [0.996, 0.941, 0.541], // #FEF08A
+                ],
+                // Light Connected: pastel mint-teal (#6EE7B7) -> airy cyan (#67E8F9) -> soft lime (#BEF264)
+                StatusMode::Connected => [
+                    [0.431, 0.906, 0.718], // #6EE7B7
+                    [0.404, 0.910, 0.976], // #67E8F9
+                    [0.745, 0.949, 0.392], // #BEF264
+                ],
+                // Light Error: soft pastel rose (#FDA4AF) -> blush coral (#FECDD3) -> rose (#FB7185)
+                StatusMode::Error => [
+                    [0.992, 0.643, 0.686], // #FDA4AF
+                    [0.996, 0.804, 0.827], // #FECDD3
+                    [0.984, 0.443, 0.522], // #FB7185
+                ],
+                StatusMode::Idle => match normalize_gradient_preset(preset) {
+                    // Light default: airy lavender (#C4B5FD) -> sky blue (#93C5FD) -> soft mint (#99F6E4)
+                    "wrapped" => [
+                        [0.769, 0.710, 0.992], // #C4B5FD
+                        [0.576, 0.773, 0.992], // #93C5FD
+                        [0.600, 0.965, 0.894], // #99F6E4
+                    ],
+                    "graphite" => [
+                        [0.820, 0.847, 0.894],
+                        [0.765, 0.800, 0.855],
+                        [0.867, 0.890, 0.925],
+                    ],
+                    "matrix" => [
+                        [0.655, 0.953, 0.816],
+                        [0.647, 0.953, 0.988],
+                        [0.851, 0.976, 0.616],
+                    ],
+                    "bios" => [
+                        [0.647, 0.792, 0.992],
+                        [0.749, 0.859, 0.996],
+                        [0.780, 0.824, 0.996],
+                    ],
+                    "thermal" => [
+                        [0.996, 0.843, 0.667],
+                        [0.996, 0.910, 0.639],
+                        [0.992, 0.745, 0.706],
+                    ],
+                    "cyberdeck" => [
+                        [0.914, 0.745, 0.996],
+                        [0.647, 0.925, 0.988],
+                        [0.984, 0.749, 0.878],
+                    ],
+                    _ => [
+                        [0.729, 0.902, 0.992],
+                        [0.780, 0.882, 0.984],
+                        [0.812, 0.957, 0.973],
+                    ],
+                },
+            };
+        }
+
+        match mode {
+            // Connecting: warm amber (#D97706) -> golden yellow (#FACC15) -> deep amber
+            StatusMode::Connecting => [
+                [0.851, 0.467, 0.024], // #D97706
+                [0.980, 0.800, 0.082], // #FACC15
+                [0.706, 0.325, 0.035], // #B45309
+            ],
+            // Connected: emerald (#059669) -> cyan-blue (#06B6D4) -> lime accent (#65A30D)
+            StatusMode::Connected => [
+                [0.020, 0.588, 0.412], // #059669
+                [0.024, 0.714, 0.831], // #06B6D4
+                [0.396, 0.639, 0.051], // #65A30D
+            ],
+            // Error: muted crimson (non-acid)
+            StatusMode::Error => [
+                [0.725, 0.220, 0.259], // #B93842
+                [0.863, 0.298, 0.345], // #DC4C58
+                [0.498, 0.114, 0.157], // #7F1D28
+            ],
+            StatusMode::Idle => match normalize_gradient_preset(preset) {
+                // Default Spotify Wrapped: #5B21B6 -> #3B82F6 -> #0D9488 / #4D7C0F
+                "wrapped" => [
+                    [0.357, 0.129, 0.714], // #5B21B6
+                    [0.231, 0.510, 0.965], // #3B82F6
+                    [0.051, 0.580, 0.533], // #0D9488
+                ],
+                "graphite" => [
+                    [0.306, 0.333, 0.384],
+                    [0.220, 0.243, 0.282],
+                    [0.380, 0.412, 0.467],
+                ],
+                "matrix" => [
+                    [0.082, 0.455, 0.345],
+                    [0.067, 0.380, 0.455],
+                    [0.227, 0.490, 0.180],
+                ],
+                "bios" => [
+                    [0.145, 0.282, 0.580],
+                    [0.125, 0.412, 0.620],
+                    [0.216, 0.275, 0.455],
+                ],
+                "thermal" => [
+                    [0.620, 0.353, 0.165],
+                    [0.710, 0.490, 0.180],
+                    [0.480, 0.235, 0.196],
+                ],
+                "cyberdeck" => [
+                    [0.478, 0.196, 0.580],
+                    [0.133, 0.478, 0.580],
+                    [0.620, 0.243, 0.478],
+                ],
+                _ => [
+                    [0.290, 0.388, 0.502],
+                    [0.220, 0.325, 0.435],
+                    [0.376, 0.475, 0.569],
+                ],
+            },
+        }
+    }
+
+    fn status_rgb(mode: StatusMode) -> [f32; 3] {
+        match mode {
+            StatusMode::Idle => [140.0, 148.0, 160.0],
+            StatusMode::Connecting => [255.0, 184.0, 0.0], // #FFB800
+            StatusMode::Connected => [16.0, 185.0, 129.0], // #10B981
+            StatusMode::Error => [204.0, 82.0, 90.0],
+        }
+    }
+
+    /// Active 4-second banner/error event envelope: `(mode, rise, alpha, elapsed)`.
+    fn active_event(&self, now: f64, anim_enabled: bool) -> Option<(StatusMode, f32, f32, f64)> {
+        let start = self.event_started_at?;
+        if self.event_mode == StatusMode::Idle {
+            return None;
+        }
+        let elapsed = (now - start).max(0.0);
+        if elapsed >= EVENT_DURATION {
+            return None;
+        }
+        let rise = if !anim_enabled {
+            1.0
+        } else {
+            let t = (elapsed / RISE_DURATION).clamp(0.0, 1.0) as f32;
+            1.0 - (1.0 - t).powi(3)
+        };
+        let fade_out = if elapsed <= FADE_OUT_START {
+            1.0
+        } else {
+            let t = ((elapsed - FADE_OUT_START) / (EVENT_DURATION - FADE_OUT_START))
+                .clamp(0.0, 1.0) as f32;
+            1.0 - t * t
+        };
+        let blink = if !anim_enabled {
+            1.0
+        } else {
+            let freq = match self.event_mode {
+                StatusMode::Error => 5.5,
+                StatusMode::Connecting => 6.0,
+                StatusMode::Connected => 3.0,
+                StatusMode::Idle => 0.0,
+            };
+            0.60 + 0.40 * (0.5 + 0.5 * (elapsed * freq).sin() as f32)
+        };
+        Some((self.event_mode, rise, (fade_out * blink).clamp(0.0, 1.0), elapsed))
+    }
+
+    /// Advance smooth shader color blending & 4s localized status banners.
+    pub(super) fn tick(
+        &mut self,
+        ctx: &Context,
+        theme: &Theme,
+        mode: StatusMode,
+        preset: &str,
+        status_message: &str,
+        runtime_changed: bool,
+    ) -> [[f32; 3]; 3] {
+        let now = ctx.input(|i| i.time);
+        let dt = self
+            .last_time
+            .map(|prev| (now - prev).clamp(0.0, 0.1) as f32)
+            .unwrap_or(0.016);
+        self.last_time = Some(now);
+
+        let msg_changed = mode == StatusMode::Error
+            && !status_message.is_empty()
+            && status_message != self.last_message;
+        if mode != self.last_mode || msg_changed || (runtime_changed && mode != StatusMode::Idle) {
+            self.last_mode = mode;
+            self.last_message = status_message.to_string();
+            if mode != StatusMode::Idle {
+                self.event_mode = mode;
+                self.event_started_at = Some(now);
+                self.event_label = match mode {
+                    StatusMode::Error => {
+                        let prefix = tr("Ошибка", &[]);
+                        let short = status_message.trim();
+                        if short.is_empty() {
+                            prefix
+                        } else {
+                            let clipped: String = short.chars().take(42).collect();
+                            format!("{prefix}: {clipped}")
+                        }
+                    }
+                    StatusMode::Connecting => tr("Подключение", &[]),
+                    StatusMode::Connected => tr("Подключено", &[]),
+                    StatusMode::Idle => String::new(),
+                };
+            }
+        }
+
+        if mode == StatusMode::Connected {
+            self.connected_since.get_or_insert(now);
+        } else {
+            self.connected_since = None;
+        }
+
+        let target_fade = if mode == StatusMode::Connected { 1.0 } else { 0.0 };
+        let fade_diff = target_fade - self.connected_fade;
+        if fade_diff.abs() > 0.01 {
+            self.connected_fade += fade_diff * (dt * 4.0).min(1.0);
+        } else {
+            self.connected_fade = target_fade;
+        }
+
+        // After 3 seconds of Connected green, smoothly dim green by 80% (to 20%)
+        // so the user's chosen background gradient shines back through.
+        let green_mix = self.connected_green_mix(now);
+        let dark = theme.dark;
+        let target = if mode == StatusMode::Connected {
+            let idle_pal = Self::target_palette(StatusMode::Idle, preset, dark);
+            let conn_pal = Self::target_palette(StatusMode::Connected, preset, dark);
+            let mut mixed = [[0.0_f32; 3]; 3];
+            for b in 0..3 {
+                for c in 0..3 {
+                    mixed[b][c] = idle_pal[b][c] * (1.0 - green_mix) + conn_pal[b][c] * green_mix;
+                }
+            }
+            mixed
+        } else if mode == StatusMode::Error
+            && self.active_event(now, theme.anim_fast > 0).is_none()
+        {
+            Self::target_palette(StatusMode::Idle, preset, dark)
+        } else {
+            Self::target_palette(mode, preset, dark)
+        };
+        let speed = if theme.anim_fast == 0 { 1.0 } else { (dt * 4.0).min(1.0) };
+        let mut moving = false;
+        let out = {
+            let current = self.blended_cols.get_or_insert(target);
+            for b in 0..3 {
+                for c in 0..3 {
+                    let diff = target[b][c] - current[b][c];
+                    if diff.abs() > 0.002 {
+                        current[b][c] += diff * speed;
+                        moving = true;
+                    } else {
+                        current[b][c] = target[b][c];
+                    }
+                }
+            }
+            *current
+        };
+
+        // True 120 FPS+ background wave animation while window is active & focused;
+        // strictly 0% GPU/CPU load when minimized or unfocused.
+        let active = super::motion::window_active(ctx);
+        if active && theme.anim_fast > 0 {
+            ctx.request_repaint_after(Duration::from_micros(8333));
+        } else if active && moving {
+            ctx.request_repaint();
+        }
+
+        // Publish smoothed wave palette for Frosted Glass card diffusion.
+        super::widgets::publish_frosted_backdrop(ctx, out);
+
+        out
+    }
+
+    /// 1.0 for the first 3.0s of Connected, then smoothly dims by 80% (to 0.20) over 1.0s.
+    fn connected_green_mix(&self, now: f64) -> f32 {
+        let Some(since) = self.connected_since else {
+            return 0.0;
+        };
+        let elapsed = (now - since).max(0.0);
+        if elapsed <= 3.0 {
+            1.0
+        } else if elapsed >= 4.0 {
+            0.20
+        } else {
+            let t = (elapsed - 3.0) as f32; // 0..1
+            let ease = 1.0 - (1.0 - t).powi(3);
+            1.0 - 0.80 * ease
+        }
+    }
+
+    /// Paint the GLSL concentric wave + 1:1 physical-pixel film grain shader.
+    pub(super) fn paint_noise_gradient(
+        &mut self,
+        ctx: &Context,
+        painter: &Painter,
+        rect: Rect,
+        theme: &Theme,
+        mode: StatusMode,
+        cols: [[f32; 3]; 3],
+    ) {
+        if !rect.is_positive() {
+            return;
+        }
+        // Milky-pearl (#F3F5F9) or charcoal (#131416) fallback behind callback.
+        let fallback_bg = if theme.dark {
+            Color32::from_rgb(19, 20, 22) // #131416
+        } else {
+            Color32::from_rgb(243, 245, 249) // #F3F5F9
+        };
+        painter.rect_filled(rect, 0.0, fallback_bg);
+
+        let now = if theme.anim_fast > 0 {
+            ctx.input(|i| i.time) as f32
+        } else {
+            0.0
+        };
+        let breath = if mode == StatusMode::Connecting && theme.anim_fast > 0 {
+            0.84 + 0.16 * (0.5 + 0.5 * (now * 2.8).sin())
+        } else {
+            1.0
+        };
+        let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
+        let grain = if theme.dark { 0.105_f32 } else { 0.035_f32 }; // 1:1 grain (0.105 dark / 0.035 delicate light)
+        let shader = Arc::clone(&self.shader);
+        let attempted = Arc::clone(&self.shader_attempted);
+
+        let callback = egui_glow::CallbackFn::new(move |info, glow_painter| {
+            use glow::HasContext as _;
+            let gl = glow_painter.gl();
+            let mut guard = shader.lock();
+            if guard.is_none() {
+                let mut tried = attempted.lock();
+                if !*tried {
+                    *tried = true;
+                    *guard = unsafe { WaveShaderProgram::compile(gl) };
+                }
+            }
+            let Some(prog) = guard.as_ref() else {
+                return;
+            };
+            let vp = info.viewport_in_pixels();
+            unsafe {
+                gl.use_program(Some(prog.program));
+                gl.uniform_2_f32(
+                    prog.u_resolution.as_ref(),
+                    vp.width_px as f32,
+                    vp.height_px as f32,
+                );
+                gl.uniform_1_f32(prog.u_time.as_ref(), now);
+                gl.uniform_1_f32(prog.u_dark.as_ref(), dark);
+                gl.uniform_1_f32(prog.u_grain.as_ref(), grain);
+                gl.uniform_1_f32(prog.u_breath.as_ref(), breath);
+                gl.uniform_3_f32(prog.u_col0.as_ref(), cols[0][0], cols[0][1], cols[0][2]);
+                gl.uniform_3_f32(prog.u_col1.as_ref(), cols[1][0], cols[1][1], cols[1][2]);
+                gl.uniform_3_f32(prog.u_col2.as_ref(), cols[2][0], cols[2][1], cols[2][2]);
+                gl.bind_vertex_array(Some(prog.vao));
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.bind_vertex_array(None);
+                gl.use_program(None);
+            }
+        });
+
+        painter.add(PaintCallback {
+            rect,
+            callback: Arc::new(callback),
+        });
+    }
+
+    /// Paint the inward Metro-door perimeter glow:
+    /// - `Idle`: completely off (`opacity = 0`).
+    /// - `Connecting`: 2 chasing & pulsing amber (`#FFB800`) inward light pulses.
+    /// - `Connected` (real VPN / `winws2.exe`): steady emerald (`#10B981`) inward glow.
+    /// - `Error`: 4-second bottom-to-top soft crimson lightbox sweep that fades out.
+    pub(super) fn paint_metro_perimeter(&self, ctx: &Context, theme: &Theme, live_mode: StatusMode) {
+        let screen = ctx.viewport_rect();
+        if !screen.is_positive() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let painter = ctx.layer_painter(LayerId::new(
+            Order::Foreground,
+            Id::unique("remontyash-metro-vignette"),
+        ));
+        let depth = 18.0_f32;
+
+        match live_mode {
+            StatusMode::Idle => {}
+            StatusMode::Connecting => {
+                let pulse = if theme.anim_fast > 0 {
+                    0.55 + 0.45 * (0.5 + 0.5 * (now * 6.5).sin() as f32)
+                } else {
+                    0.85
+                };
+                let amber = Color32::from_rgb(255, 184, 0);
+                paint_inward_vignette(&painter, screen, depth, amber.gamma_multiply(0.14 * pulse));
+
+                let perim = 2.0 * (screen.width() + screen.height());
+                if perim > 40.0 {
+                    let phase = if theme.anim_fast > 0 {
+                        (now * 0.45).fract() as f32
+                    } else {
+                        0.0
+                    };
+                    let tail_len = (perim * 0.22).clamp(140.0, 380.0);
+                    let steps = 14usize;
+                    for impulse in 0..2 {
+                        let head = ((phase + impulse as f32 * 0.5).fract()) * perim;
+                        for s in 0..steps {
+                            let t0 = s as f32 / steps as f32;
+                            let t1 = (s + 1) as f32 / steps as f32;
+                            let d0 = (head - t0 * tail_len).rem_euclid(perim);
+                            let d1 = (head - t1 * tail_len).rem_euclid(perim);
+                            let intensity = (1.0 - t0).powf(1.8) * (0.65 + 0.35 * pulse);
+                            paint_inward_ribbon_segment(
+                                &painter,
+                                screen,
+                                depth,
+                                d0,
+                                d1,
+                                amber.gamma_multiply(0.58 * intensity),
+                            );
+                        }
+                    }
+                }
+            }
+            StatusMode::Connected => {
+                let breathe = if theme.anim_fast > 0 {
+                    0.86 + 0.14 * (0.5 + 0.5 * (now * 1.5).sin() as f32)
+                } else {
+                    1.0
+                };
+                // Full emerald for 3 seconds, then smoothly dimmed by 80% (to 20%).
+                let strength = self.connected_fade.max(0.35) * breathe * self.connected_green_mix(now);
+                let emerald = Color32::from_rgb(16, 185, 129);
+                paint_inward_vignette(&painter, screen, depth, emerald.gamma_multiply(0.36 * strength));
+            }
+            StatusMode::Error => {
+                // 4-second bottom-to-top soft crimson lightbox sweep that auto-fades out.
+                if let Some((StatusMode::Error, rise, alpha, _)) =
+                    self.active_event(now, theme.anim_fast > 0)
+                {
+                    let [r, g, b] = Self::status_rgb(StatusMode::Error);
+                    let col = Color32::from_rgb(r as u8, g as u8, b as u8);
+                    let sweep_top = screen.bottom() - screen.height() * rise;
+                    let clipped = painter.with_clip_rect(Rect::from_min_max(
+                        pos2(screen.left(), sweep_top),
+                        screen.max,
+                    ));
+                    paint_inward_vignette(&clipped, screen, depth, col.gamma_multiply(0.34 * alpha));
+                }
+            }
+        }
+    }
+
+    /// Paint the inline localized title bar status next to `RemontyashConnect`.
+    pub(super) fn paint_title_label(
+        &self,
+        painter: &Painter,
+        bar: Rect,
+        theme: &Theme,
+        app_name: &str,
+        live_mode: StatusMode,
+        now: f64,
+    ) {
+        let font_size = (13.5 * theme.font_scale) as f32;
+        let center = bar.center();
+        let name_galley = painter.layout_no_wrap(
+            app_name.to_string(),
+            FontId::proportional(font_size),
+            theme.text_muted,
+        );
+        let name_size = name_galley.size();
+
+        if let Some((ev_mode, _rise, alpha, elapsed)) = self.active_event(now, theme.anim_fast > 0) {
+            let enter = (elapsed / 0.30).clamp(0.0, 1.0) as f32;
+            let enter_ease = 1.0 - (1.0 - enter).powi(3);
+            let exit = if elapsed <= FADE_OUT_START {
+                0.0
+            } else {
+                ((elapsed - FADE_OUT_START) / (EVENT_DURATION - FADE_OUT_START)).clamp(0.0, 1.0)
+                    as f32
+            };
+            let expand = (enter_ease * (1.0 - exit * exit)).clamp(0.0, 1.0);
+
+            let [r, g, b] = Self::status_rgb(ev_mode);
+            let status_col = Color32::from_rgb(r as u8, g as u8, b as u8);
+            let pulse = 0.72 + 0.28 * alpha;
+
+            let suffix = if ev_mode == StatusMode::Connecting {
+                let dots = match ((elapsed * 3.0) as usize) % 4 {
+                    0 => "",
+                    1 => ".",
+                    2 => "..",
+                    _ => "...",
+                };
+                format!("  ·  {}{dots}", self.event_label)
+            } else {
+                format!("  ·  {}", self.event_label)
+            };
+            let status_galley = painter.layout_no_wrap(
+                suffix,
+                semibold(font_size),
+                status_col.gamma_multiply(expand * pulse),
+            );
+            let status_size = status_galley.size();
+
+            let combined_w = name_size.x + status_size.x * expand;
+            let start_x = center.x - combined_w * 0.5;
+            painter.galley(
+                pos2(start_x, center.y - name_size.y * 0.5),
+                name_galley,
+                theme.text_muted,
+            );
+            painter.galley(
+                pos2(
+                    start_x + name_size.x + (1.0 - expand) * 6.0,
+                    center.y - status_size.y * 0.5,
+                ),
+                status_galley,
+                status_col.gamma_multiply(expand * pulse),
+            );
+        } else {
+            if live_mode == StatusMode::Connected {
+                let [r, g, b] = Self::status_rgb(StatusMode::Connected);
+                let dot_col = Color32::from_rgb(r as u8, g as u8, b as u8);
+                painter.circle_filled(
+                    pos2(center.x - name_size.x * 0.5 - 9.0, center.y),
+                    3.0,
+                    dot_col,
+                );
+            }
+            painter.galley(
+                pos2(center.x - name_size.x * 0.5, center.y - name_size.y * 0.5),
+                name_galley,
+                theme.text_muted,
+            );
+        }
+    }
+}
+
+fn paint_inward_vignette(painter: &Painter, rect: Rect, depth: f32, edge_color: Color32) {
+    let d = depth.min(rect.width() * 0.25).min(rect.height() * 0.25);
+    if d <= 0.5 {
+        return;
+    }
+    let inner = rect.shrink(d);
+    let clear = Color32::TRANSPARENT;
+    let outer_pts = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ];
+    let inner_pts = [
+        inner.left_top(),
+        inner.right_top(),
+        inner.right_bottom(),
+        inner.left_bottom(),
+    ];
+    let mut mesh = Mesh::default();
+    for p in outer_pts {
+        mesh.vertices.push(Vertex { pos: p, uv: egui::epaint::WHITE_UV, color: edge_color });
+    }
+    for p in inner_pts {
+        mesh.vertices.push(Vertex { pos: p, uv: egui::epaint::WHITE_UV, color: clear });
+    }
+    for i in 0..4u32 {
+        let next = (i + 1) % 4;
+        mesh.add_triangle(i, next, 4 + i);
+        mesh.add_triangle(next, 4 + next, 4 + i);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+fn perimeter_pair(rect: Rect, depth: f32, d: f32) -> (Pos2, Pos2, u8) {
+    let w = rect.width().max(1.0);
+    let h = rect.height().max(1.0);
+    let perim = 2.0 * (w + h);
+    let d = d.rem_euclid(perim);
+    let inner = rect.shrink(depth);
+    if d <= w {
+        let t = d / w;
+        (pos2(rect.left() + d, rect.top()), pos2(inner.left() + t * inner.width(), inner.top()), 0)
+    } else if d <= w + h {
+        let t = (d - w) / h;
+        (pos2(rect.right(), rect.top() + (d - w)), pos2(inner.right(), inner.top() + t * inner.height()), 1)
+    } else if d <= 2.0 * w + h {
+        let t = (d - w - h) / w;
+        (pos2(rect.right() - (d - w - h), rect.bottom()), pos2(inner.right() - t * inner.width(), inner.bottom()), 2)
+    } else {
+        let t = (d - 2.0 * w - h) / h;
+        (pos2(rect.left(), rect.bottom() - (d - 2.0 * w - h)), pos2(inner.left(), inner.bottom() - t * inner.height()), 3)
+    }
+}
+
+fn paint_inward_ribbon_segment(
+    painter: &Painter,
+    rect: Rect,
+    depth: f32,
+    d0: f32,
+    d1: f32,
+    edge_color: Color32,
+) {
+    let (o0, i0, e0) = perimeter_pair(rect, depth, d0);
+    let (o1, i1, e1) = perimeter_pair(rect, depth, d1);
+    if e0 != e1 {
+        return;
+    }
+    let mut mesh = Mesh::default();
+    let clear = Color32::TRANSPARENT;
+    mesh.vertices.push(Vertex { pos: o0, uv: egui::epaint::WHITE_UV, color: edge_color });
+    mesh.vertices.push(Vertex { pos: o1, uv: egui::epaint::WHITE_UV, color: edge_color });
+    mesh.vertices.push(Vertex { pos: i1, uv: egui::epaint::WHITE_UV, color: clear });
+    mesh.vertices.push(Vertex { pos: i0, uv: egui::epaint::WHITE_UV, color: clear });
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+}

@@ -1,0 +1,8 @@
+Zapret2 runtime & strategies source: https://github.com/Flowseal/zapret-discord-youtube
+Release tag: 2.0.0
+
+Bundled resources:
+- winws2.exe, lua/, lists/, bin/*.bin and all 24 built-in presets come from Flowseal/zapret-discord-youtube v2.0.0.
+- cygwin1.dll remains x64 Cygwin 3.4.10 (identical to Flowseal 2.0.0).
+- WinDivert.dll and Monkey64.sys remain the Lumen-specific conflict-isolation pair; do not replace them with upstream-named drivers.
+- Server-scoped VPN bypass blobs referenced by lumen-core/src/zapret_strategies.rs are retained in bin/.
