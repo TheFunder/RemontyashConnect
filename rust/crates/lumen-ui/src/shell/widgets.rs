@@ -281,6 +281,20 @@ fn liquid_card_shapes(
         return shapes;
     }
 
+    if !dark {
+        // Subtle soft outer shadow in Light mode so frosted white cards pop cleanly.
+        shapes.push(Shape::rect_filled(
+            rect.translate(vec2(0.0, 3.0)),
+            radius,
+            Color32::from_rgba_unmultiplied(15, 23, 42, 5),
+        ));
+        shapes.push(Shape::rect_filled(
+            rect.translate(vec2(0.0, 1.5)),
+            radius,
+            Color32::from_rgba_unmultiplied(15, 23, 42, 10),
+        ));
+    }
+
     // 1. Translucent frosted matte base.
     shapes.push(Shape::rect_filled(rect, radius, fill));
 

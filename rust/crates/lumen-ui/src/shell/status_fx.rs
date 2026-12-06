@@ -90,51 +90,93 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+        v += a * vnoise(p);
+        p = rot * p * 2.03 + vec2(13.7, 29.1);
+        a *= 0.5;
+    }
+    return v;
+}
+
 void main() {
     vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
     float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+    vec3 color;
 
-    // Subtle organic coordinate distortion for Spotify-Wrapped topographic waves.
-    float t = u_time * 0.42;
-    vec2 warp = vec2(
-        sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
-        cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
-    );
-    vec2 wuv = uv + warp;
+    if (u_dark > 0.5) {
+        // Organic domain-warped fBm scalar height field v in [0.0, 1.0] on matte #131416
+        float t = u_time * 0.14;
+        vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.35;
+        vec2 q = vec2(
+            fbm(p + vec2(t * 0.55, -t * 0.42)),
+            fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
+        );
+        vec2 r = vec2(
+            fbm(p + 2.1 * q + vec2(1.7, 9.2) + t * 0.25),
+            fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
+        );
+        float raw = fbm(p + 1.85 * r);
+        // Shape so v < 0.38 leaves ~55-65% clean matte #131416 background
+        float v = clamp((raw - 0.14) * 1.32 * u_breath, 0.0, 1.0);
 
-    // Two opposing concentric wave emitters along top-left & bottom-right edges.
-    vec2 c1 = vec2(0.08, 0.94);
-    vec2 c2 = vec2(0.92, 0.06);
-    float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
-    float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
+        vec3 c_bg     = vec3(0.0745, 0.0784, 0.0863); // #131416
+        vec3 c_indigo = vec3(0.2980, 0.2078, 0.8706); // #4C35DE
+        vec3 c_sky    = vec3(0.3059, 0.6588, 0.8706); // #4EA8DE
+        vec3 c_olive  = vec3(0.4863, 0.7098, 0.0941); // #7CB518
+        vec3 c_mint   = vec3(0.8471, 0.9529, 0.8627); // #D8F3DC
+        vec3 c_peach  = vec3(0.9686, 0.6980, 0.4039); // #F7B267
 
-    // Concentric smooth wave bands driven by sin(distance).
-    float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
-    float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
-    float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
+        color = c_bg;
+        color = mix(color, c_indigo, smoothstep(0.38, 0.48, v));
+        color = mix(color, c_sky,    smoothstep(0.48, 0.58, v));
+        color = mix(color, c_olive,  smoothstep(0.58, 0.70, v));
+        color = mix(color, c_mint,   smoothstep(0.70, 0.84, v));
+        color = mix(color, c_peach,  smoothstep(0.84, 1.00, v));
 
-    // Three-stop rich gradient across the concentric wave bands.
-    vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
-    grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
-
-    // Keep the center deep matte charcoal (#131416) in dark mode or milky-pearl (#F3F5F9) in light mode
-    // so cards & text read crisply; let lush concentric waves hug the outer edges & corners.
-    vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
-    float radial = length(centered);
-    float edge_mask = smoothstep(0.24, 0.96, radial);
-    float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
-
-    vec3 base = mix(vec3(0.894, 0.929, 0.961), vec3(0.0353, 0.0392, 0.0510), u_dark); // #E4EDF5 / #090A0D
-    float mix_strength = mix(0.76, 0.28, u_dark);
-    vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
-
-    // Crispy 1:1 physical-pixel monochrome film grain:
-    // - Dark mode: centered ±grain over deep charcoal & waves.
-    // - Light mode: delicate dark micro-grain (~0.035) over milky-pearl & pastel waves.
-    float h = hash12(floor(gl_FragCoord.xy));
-    float g_dark  = (h - 0.5) * u_grain;
-    float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
-    color = clamp(color + vec3(mix(g_light, g_dark, u_dark)), 0.0, 1.0);
+        float h = hash12(floor(gl_FragCoord.xy));
+        color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
+    } else {
+        // Light mode: vivid emerald-blue concentric Noise Gradient over cool pearl #E4EDF5
+        float t = u_time * 0.42;
+        vec2 warp = vec2(
+            sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
+            cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
+        );
+        vec2 wuv = uv + warp;
+        vec2 c1 = vec2(0.08, 0.94);
+        vec2 c2 = vec2(0.92, 0.06);
+        float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
+        float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
+        float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
+        float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
+        float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
+        vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
+        grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
+        vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
+        float radial = length(centered);
+        float edge_mask = smoothstep(0.24, 0.96, radial);
+        float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
+        vec3 base = vec3(0.894, 0.929, 0.961); // #E4EDF5
+        color = mix(base, grad, clamp(wave_envelope * 0.76, 0.0, 0.88));
+        float h = hash12(floor(gl_FragCoord.xy));
+        float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
+        color = clamp(color + vec3(g_light), 0.0, 1.0);
+    }
 
     frag_color = vec4(color, 1.0);
 }
@@ -165,35 +207,91 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+        v += a * vnoise(p);
+        p = rot * p * 2.03 + vec2(13.7, 29.1);
+        a *= 0.5;
+    }
+    return v;
+}
+
 void main() {
     vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
     float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-    float t = u_time * 0.42;
-    vec2 warp = vec2(
-        sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
-        cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
-    );
-    vec2 wuv = uv + warp;
-    vec2 c1 = vec2(0.08, 0.94);
-    vec2 c2 = vec2(0.92, 0.06);
-    float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
-    float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
-    float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
-    float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
-    float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
-    vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
-    grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
-    vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
-    float radial = length(centered);
-    float edge_mask = smoothstep(0.24, 0.96, radial);
-    float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
-    vec3 base = mix(vec3(0.894, 0.929, 0.961), vec3(0.0353, 0.0392, 0.0510), u_dark);
-    float mix_strength = mix(0.76, 0.28, u_dark);
-    vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
-    float h = hash12(floor(gl_FragCoord.xy));
-    float g_dark  = (h - 0.5) * u_grain;
-    float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
-    color = clamp(color + vec3(mix(g_light, g_dark, u_dark)), 0.0, 1.0);
+    vec3 color;
+
+    if (u_dark > 0.5) {
+        float t = u_time * 0.14;
+        vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.35;
+        vec2 q = vec2(
+            fbm(p + vec2(t * 0.55, -t * 0.42)),
+            fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
+        );
+        vec2 r = vec2(
+            fbm(p + 2.1 * q + vec2(1.7, 9.2) + t * 0.25),
+            fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
+        );
+        float raw = fbm(p + 1.85 * r);
+        float v = clamp((raw - 0.14) * 1.32 * u_breath, 0.0, 1.0);
+
+        vec3 c_bg     = vec3(0.0745, 0.0784, 0.0863);
+        vec3 c_indigo = vec3(0.2980, 0.2078, 0.8706);
+        vec3 c_sky    = vec3(0.3059, 0.6588, 0.8706);
+        vec3 c_olive  = vec3(0.4863, 0.7098, 0.0941);
+        vec3 c_mint   = vec3(0.8471, 0.9529, 0.8627);
+        vec3 c_peach  = vec3(0.9686, 0.6980, 0.4039);
+
+        color = c_bg;
+        color = mix(color, c_indigo, smoothstep(0.38, 0.48, v));
+        color = mix(color, c_sky,    smoothstep(0.48, 0.58, v));
+        color = mix(color, c_olive,  smoothstep(0.58, 0.70, v));
+        color = mix(color, c_mint,   smoothstep(0.70, 0.84, v));
+        color = mix(color, c_peach,  smoothstep(0.84, 1.00, v));
+
+        float h = hash12(floor(gl_FragCoord.xy));
+        color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
+    } else {
+        float t = u_time * 0.42;
+        vec2 warp = vec2(
+            sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
+            cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
+        );
+        vec2 wuv = uv + warp;
+        vec2 c1 = vec2(0.08, 0.94);
+        vec2 c2 = vec2(0.92, 0.06);
+        float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
+        float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
+        float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
+        float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
+        float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
+        vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
+        grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
+        vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
+        float radial = length(centered);
+        float edge_mask = smoothstep(0.24, 0.96, radial);
+        float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
+        vec3 base = vec3(0.894, 0.929, 0.961);
+        color = mix(base, grad, clamp(wave_envelope * 0.76, 0.0, 0.88));
+        float h = hash12(floor(gl_FragCoord.xy));
+        float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
+        color = clamp(color + vec3(g_light), 0.0, 1.0);
+    }
+
     frag_color = vec4(color, 1.0);
 }
 "#;
@@ -611,10 +709,10 @@ impl StatusFx {
         if !rect.is_positive() {
             return;
         }
-        // Cool pearl (#E4EDF5) or deep near-black (#090A0D) fallback behind callback,
+        // Cool pearl (#E4EDF5) or matte charcoal (#131416) fallback behind callback,
         // plus a GPU-independent Mesh wave + 1:1 grain fallback if GLSL isn't available.
         let fallback_bg = if theme.dark {
-            Color32::from_rgb(9, 10, 13) // #090A0D
+            Color32::from_rgb(19, 20, 22) // #131416
         } else {
             Color32::from_rgb(228, 237, 245) // #E4EDF5
         };
@@ -632,10 +730,10 @@ impl StatusFx {
         };
         // Always paint the animated Mesh wave gradient underneath the GLSL callback:
         // when GLSL renders (opaque alpha=1.0), it cleanly replaces this layer;
-        // if any driver ever skips the GLSL callback, animated waves still show!
+        // if any driver ever skips the GLSL callback, animated waves/islands still show!
         paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath);
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
-        let grain = if theme.dark { 0.065_f32 } else { 0.045_f32 }; // delicate 1:1 grain
+        let grain = if theme.dark { 0.115_f32 } else { 0.045_f32 }; // dense analog 1:1 grain
         let shader = Arc::clone(&self.shader);
         let attempted = Arc::clone(&self.shader_attempted);
 
@@ -872,51 +970,8 @@ fn paint_mesh_wave_fallback(
             (a * 255.0).clamp(0.0, 255.0) as u8,
         )
     };
-    let strength = (if dark { 0.24 } else { 0.64 }) * breath;
     let dim = rect.width().max(rect.height());
-    let blobs = [
-        (
-            pos2(
-                rect.left() + rect.width() * (0.10 + 0.12 * (time * 0.95).sin()),
-                rect.top() + rect.height() * (0.14 + 0.10 * (time * 0.85).cos()),
-            ),
-            dim * 0.64,
-            cols[0],
-        ),
-        (
-            pos2(
-                rect.right() - rect.width() * (0.10 + 0.12 * (time * 0.90).cos()),
-                rect.bottom() - rect.height() * (0.12 + 0.10 * (time * 1.05).sin()),
-            ),
-            dim * 0.68,
-            cols[1],
-        ),
-        (
-            pos2(
-                rect.right() - rect.width() * (0.14 + 0.10 * (time * 1.15).sin()),
-                rect.top() + rect.height() * (0.16 + 0.12 * (time * 0.80).sin()),
-            ),
-            dim * 0.54,
-            cols[2],
-        ),
-        (
-            pos2(
-                rect.left() + rect.width() * (0.16 + 0.11 * (time * 1.10).cos()),
-                rect.bottom() - rect.height() * (0.14 + 0.11 * (time * 0.90).sin()),
-            ),
-            dim * 0.56,
-            cols[1],
-        ),
-        (
-            pos2(
-                rect.center().x + rect.width() * 0.14 * (time * 0.75).sin(),
-                rect.top() + rect.height() * (0.08 + 0.08 * (time * 1.20).cos()),
-            ),
-            dim * 0.46,
-            cols[0],
-        ),
-    ];
-    for (center, radius, rgb) in blobs {
+    let draw_blob = |center: Pos2, radius: f32, col: Color32| {
         let mut mesh = Mesh::default();
         const SEGS: usize = 32;
         mesh.vertices.reserve(SEGS + 1);
@@ -924,7 +979,7 @@ fn paint_mesh_wave_fallback(
         mesh.vertices.push(Vertex {
             pos: center,
             uv: egui::epaint::WHITE_UV,
-            color: to_c32(rgb, strength),
+            color: col,
         });
         for i in 0..SEGS {
             let a = (i as f32 / SEGS as f32) * std::f32::consts::TAU;
@@ -939,6 +994,67 @@ fn paint_mesh_wave_fallback(
             mesh.add_triangle(0, 1 + i, 1 + next);
         }
         painter.add(Shape::mesh(mesh));
+    };
+
+    if dark {
+        // Organic drifting multi-ring islands on #131416 when GLSL isn't available
+        let islands = [
+            pos2(
+                rect.left() + rect.width() * (0.20 + 0.08 * (time * 0.45).sin()),
+                rect.top() + rect.height() * (0.24 + 0.07 * (time * 0.35).cos()),
+            ),
+            pos2(
+                rect.right() - rect.width() * (0.22 + 0.08 * (time * 0.40).cos()),
+                rect.bottom() - rect.height() * (0.24 + 0.08 * (time * 0.50).sin()),
+            ),
+            pos2(
+                rect.right() - rect.width() * (0.20 + 0.06 * (time * 0.55).sin()),
+                rect.top() + rect.height() * (0.22 + 0.06 * (time * 0.42).sin()),
+            ),
+        ];
+        let ramp = [
+            (0.32, [0.298, 0.208, 0.871], 0.72), // #4C35DE indigo
+            (0.24, [0.306, 0.659, 0.871], 0.80), // #4EA8DE sky
+            (0.17, [0.486, 0.710, 0.094], 0.86), // #7CB518 olive
+            (0.11, [0.847, 0.953, 0.863], 0.90), // #D8F3DC mint
+            (0.06, [0.969, 0.698, 0.404], 0.92), // #F7B267 peach core
+        ];
+        for center in islands {
+            for (r_frac, rgb, a) in ramp {
+                draw_blob(center, dim * r_frac, to_c32(rgb, a * breath));
+            }
+        }
+    } else {
+        let strength = 0.64 * breath;
+        let blobs = [
+            (
+                pos2(
+                    rect.left() + rect.width() * (0.10 + 0.12 * (time * 0.95).sin()),
+                    rect.top() + rect.height() * (0.14 + 0.10 * (time * 0.85).cos()),
+                ),
+                dim * 0.64,
+                cols[0],
+            ),
+            (
+                pos2(
+                    rect.right() - rect.width() * (0.10 + 0.12 * (time * 0.90).cos()),
+                    rect.bottom() - rect.height() * (0.12 + 0.10 * (time * 1.05).sin()),
+                ),
+                dim * 0.68,
+                cols[1],
+            ),
+            (
+                pos2(
+                    rect.right() - rect.width() * (0.14 + 0.10 * (time * 1.15).sin()),
+                    rect.top() + rect.height() * (0.16 + 0.12 * (time * 0.80).sin()),
+                ),
+                dim * 0.54,
+                cols[2],
+            ),
+        ];
+        for (center, radius, rgb) in blobs {
+            draw_blob(center, radius, to_c32(rgb, strength));
+        }
     }
 
     // Tile 1:1 physical-pixel film grain across the full window even when GLSL
@@ -953,7 +1069,7 @@ fn paint_mesh_wave_fallback(
         noise_id,
         rect,
         uv,
-        Color32::from_white_alpha(if dark { 14 } else { 18 }),
+        Color32::from_white_alpha(if dark { 26 } else { 18 }),
     );
 }
 
