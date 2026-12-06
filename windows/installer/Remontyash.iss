@@ -1,9 +1,9 @@
 #ifndef AppVersion
-#define AppVersion "1.0.4"
+#define AppVersion "1.0.5"
 #endif
 
 #ifndef VersionInfo
-#define VersionInfo "1.0.4.0"
+#define VersionInfo "1.0.5.0"
 #endif
 
 #ifndef SourceDir
@@ -179,13 +179,7 @@ end;
 function ReadRegisteredInstallDir(): String;
 begin
   Result := '';
-  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{D4E7A912-4C3B-4F88-9A21-7E6B3C1D5F04}_is1', 'InstallLocation', Result) then
-    if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{9B0BE72A-7D80-4D43-9871-3A5F0DA0D9C6}_is1', 'InstallLocation', Result) then
-      if not RegQueryStringValue(HKLM32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{9B0BE72A-7D80-4D43-9871-3A5F0DA0D9C6}_is1', 'InstallLocation', Result) then
-        if not RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{9B0BE72A-7D80-4D43-9871-3A5F0DA0D9C6}_is1', 'InstallLocation', Result) then
-          if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LumenKVN_is1', 'InstallLocation', Result) then
-            if not RegQueryStringValue(HKLM32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LumenKVN_is1', 'InstallLocation', Result) then
-              RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LumenKVN_is1', 'InstallLocation', Result);
+  RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{D4E7A912-4C3B-4F88-9A21-7E6B3C1D5F04}_is1', 'InstallLocation', Result);
 end;
 
 function GetDefaultDirName(Param: String): String;
@@ -196,13 +190,13 @@ begin
   if (RegisteredDir <> '') and not HasLegacyInstallName(RegisteredDir) then
     Result := RegisteredDir
   else
-    Result := ExpandConstant('{commonpf64}\RemontyashConnect');
+    Result := ExpandConstant('{commonpf64}\Remontyash Relay');
 end;
 
 procedure UseCanonicalInstallDir;
 begin
   if HasLegacyInstallName(WizardDirValue) then
-    WizardForm.DirEdit.Text := ExpandConstant('{commonpf64}\RemontyashConnect');
+    WizardForm.DirEdit.Text := ExpandConstant('{commonpf64}\Remontyash Relay');
 end;
 
 procedure InitializeWizard;
