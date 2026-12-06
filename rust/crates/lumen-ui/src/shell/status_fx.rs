@@ -1,11 +1,12 @@
-//! Signature RemontyashConnect visual identity:
-//! 1. **GLSL Spotify-Wrapped Concentric Wave + 1:1 Film Grain Shader** (`egui_glow`):
-//!    - Deep matte charcoal center (`#131416`) for effortless readability.
-//!    - Organic sinusoidal concentric color waves along the edges, smoothly
-//!      transitioning across statuses (`Idle`, `Connecting`, `Connected`, `Error`)
-//!      and selectable user presets.
-//!    - High-frequency monochrome film grain computed directly in GLSL from
-//!      `gl_FragCoord.xy` (`1px = 1px`, strength `0.105`, zero blur).
+//! Signature Remontyash Relay visual identity:
+//! 1. **Deterministic Fixed-Resolution fBm / Wave Texture + 1:1 Film Grain**:
+//!    - Renders the background gradient/waves into a fixed-resolution (`320x200`)
+//!      `TextureOptions::LINEAR` texture using hardcoded per-preset wave constants
+//!      (zero random seed, 100% identical across displays, DPI, and GPU drivers).
+//!    - Dark mode: deep matte charcoal (`#131416`) covering ~60–70% of the canvas
+//!      with smooth biomorphic domain-warped fBm islands.
+//!    - Light mode: vivid organic waves over cool pearl (`#E4EDF5`).
+//!    - Crisp 1:1 physical-pixel monochrome film grain composited over the full viewport.
 //! 2. **Metro-Door Inward Perimeter Glow**:
 //!    - `Idle`: off (`opacity = 0`).
 //!    - `Connecting`: 2 smooth chasing amber (`#FFB800`) inward light pulses.
@@ -14,17 +15,15 @@
 //!    - `Error`: 4-second bottom-to-top soft crimson lightbox sweep that fades out.
 //! 3. **Localized Inline Title-Bar Status** (via `lumen_core::i18n::tr`).
 
-use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use eframe::egui_glow::{self, glow};
-use egui::{
-    Color32, Context, FontId, Id, LayerId, Mesh, Order, PaintCallback, Painter, Pos2, Rect, Shape,
-    pos2,
-};
 use egui::epaint::Vertex;
+use egui::{
+    Color32, ColorImage, Context, FontId, Id, LayerId, Mesh, Order, Painter, Pos2, Rect, Shape,
+    TextureHandle, TextureOptions, Vec2, pos2,
+};
 use lumen_core::i18n::tr;
-use parking_lot::Mutex;
 
 use super::theme::{Theme, semibold};
 
@@ -62,336 +61,292 @@ const EVENT_DURATION: f64 = 4.0;
 const RISE_DURATION: f64 = 0.45;
 const FADE_OUT_START: f64 = 3.05;
 
-const VERT_SRC: &str = r#"#version 330 core
-layout(location = 0) in vec2 a_pos;
-void main() {
-    gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-"#;
+/// Fixed internal canvas resolution for the fBm/wave layer (`16:10`, DPI-independent).
+const BG_W: usize = 320;
+const BG_H: usize = 200;
+const BG_ASPECT: f32 = BG_W as f32 / BG_H as f32;
 
-const FRAG_SRC: &str = r#"#version 330 core
-precision highp float;
+const DARK_BG_RGB: [f32; 3] = [19.0 / 255.0, 20.0 / 255.0, 22.0 / 255.0]; // #131416
+const LIGHT_BG_RGB: [f32; 3] = [228.0 / 255.0, 237.0 / 255.0, 245.0 / 255.0]; // #E4EDF5
 
-uniform vec2  u_resolution;
-uniform vec2  u_logical_size;
-uniform float u_time;
-uniform float u_dark;
-uniform float u_grain;
-uniform float u_breath;
-uniform float u_intensity;
-uniform vec3  u_col0;
-uniform vec3  u_col1;
-uniform vec3  u_col2;
-
-out vec4 frag_color;
-
-// High-frequency monochrome hash strictly per physical pixel (gl_FragCoord.xy).
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+/// Hardcoded deterministic wave phases & frequencies per preset (zero RNG/hash seed).
+struct PresetWaveParams {
+    freq: f32,
+    phase_q: [f32; 4],
+    phase_r: [f32; 4],
+    phase_fin: [f32; 2],
+    light_freq: [f32; 2],
+    light_phase: [f32; 2],
 }
 
-float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash12(i);
-    float b = hash12(i + vec2(1.0, 0.0));
-    float c = hash12(i + vec2(0.0, 1.0));
-    float d = hash12(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-    for (int i = 0; i < 4; i++) {
-        v += a * vnoise(p);
-        p = rot * p * 2.03 + vec2(13.7, 29.1);
-        a *= 0.5;
+fn preset_wave_params(preset: &str) -> &'static PresetWaveParams {
+    match normalize_gradient_preset(preset) {
+        "wrapped" => &PresetWaveParams {
+            freq: 2.25,
+            phase_q: [0.0, 0.0, 5.2, 1.3],
+            phase_r: [1.7, 9.2, 8.3, 2.8],
+            phase_fin: [0.35, -0.25],
+            light_freq: [11.5, 10.5],
+            light_phase: [0.0, 0.0],
+        },
+        "graphite" => &PresetWaveParams {
+            freq: 1.95,
+            phase_q: [2.4, -1.8, 7.6, 3.1],
+            phase_r: [4.1, 6.5, 11.2, 1.4],
+            phase_fin: [1.85, 2.15],
+            light_freq: [9.0, 8.2],
+            light_phase: [1.1, 2.3],
+        },
+        "matrix" => &PresetWaveParams {
+            freq: 2.55,
+            phase_q: [-3.1, 4.7, 9.4, -2.2],
+            phase_r: [6.8, 3.9, 14.5, 5.7],
+            phase_fin: [-2.40, 1.30],
+            light_freq: [13.0, 11.8],
+            light_phase: [2.2, 0.7],
+        },
+        "bios" => &PresetWaveParams {
+            freq: 2.10,
+            phase_q: [4.8, 2.1, -1.9, 6.4],
+            phase_r: [2.9, 11.4, 5.6, 7.8],
+            phase_fin: [3.10, -1.60],
+            light_freq: [10.2, 9.6],
+            light_phase: [0.9, 3.8],
+        },
+        "thermal" => &PresetWaveParams {
+            freq: 2.40,
+            phase_q: [6.2, -3.5, 3.3, 8.1],
+            phase_r: [9.4, 2.6, 1.8, 12.1],
+            phase_fin: [-1.15, -2.75],
+            light_freq: [12.4, 11.0],
+            light_phase: [3.1, 1.5],
+        },
+        "cyberdeck" => &PresetWaveParams {
+            freq: 2.70,
+            phase_q: [-5.4, 1.9, 8.8, -4.6],
+            phase_r: [7.3, 13.8, 4.2, 6.1],
+            phase_fin: [2.65, 3.40],
+            light_freq: [14.2, 12.6],
+            light_phase: [1.7, 4.4],
+        },
+        // "silicon"
+        _ => &PresetWaveParams {
+            freq: 2.05,
+            phase_q: [1.5, 5.9, -4.3, 2.7],
+            phase_r: [5.5, 4.4, 10.1, 9.3],
+            phase_fin: [-3.20, 0.85],
+            light_freq: [9.8, 9.2],
+            light_phase: [4.2, 2.1],
+        },
     }
-    return v;
 }
 
-void main() {
-    vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
-    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-    vec3 color;
+fn sin_lut() -> &'static [f32; 1024] {
+    static LUT: OnceLock<[f32; 1024]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| ((i as f32 / 1024.0) * std::f32::consts::TAU).sin())
+    })
+}
 
-    if (u_dark > 0.5) {
-        // Organic domain-warped fBm scalar height field normalized strictly to logical 1280x800
-        // (100% DPI-independent so islands look identical on every monitor & scaling).
-        float t = u_time * 0.14;
-        vec2 logical_pos = (uv - 0.5) * max(u_logical_size, vec2(1.0));
-        vec2 p = (logical_pos / vec2(1280.0, 800.0)) * 2.25;
-        vec2 q = vec2(
-            fbm(p + vec2(t * 0.55, -t * 0.42)),
-            fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
-        );
-        vec2 r = vec2(
-            fbm(p + 2.1 * q + vec2(1.7, 9.2) + t * 0.25),
-            fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
-        );
-        float raw = fbm(p + 1.85 * r);
-        float v = clamp(raw * 1.15 * u_breath, 0.0, 1.0);
+#[inline(always)]
+fn fast_sin(x: f32) -> f32 {
+    let lut = sin_lut();
+    let wrapped = (x * (1024.0 / std::f32::consts::TAU)).rem_euclid(1024.0);
+    let idx = wrapped as usize & 1023;
+    let next = (idx + 1) & 1023;
+    let frac = wrapped - (wrapped as u32) as f32;
+    lut[idx] + (lut[next] - lut[idx]) * frac
+}
 
-        vec3 c_bg   = vec3(0.0745, 0.0784, 0.0863); // #131416
-        vec3 c_peak = mix(u_col2, vec3(0.8471, 0.9529, 0.8627), 0.55); // #D8F3DC
-        vec3 c_core = mix(u_col2, vec3(0.9686, 0.6980, 0.4039), 0.72); // #F7B267
+#[inline(always)]
+fn fast_cos(x: f32) -> f32 {
+    fast_sin(x + std::f32::consts::FRAC_PI_2)
+}
 
-        // Cutoff v < 0.54 keeps 60-70% clean matte #131416 on all screens
-        vec3 island = c_bg;
-        island = mix(island, u_col0, smoothstep(0.54, 0.62, v));
-        island = mix(island, u_col1, smoothstep(0.62, 0.70, v));
-        island = mix(island, u_col2, smoothstep(0.70, 0.80, v));
-        island = mix(island, c_peak, smoothstep(0.80, 0.90, v));
-        island = mix(island, c_core, smoothstep(0.90, 1.00, v));
+/// Deterministic integer-lattice hash in `[0.0, 1.0)` — identical across all CPUs/GPUs.
+#[inline(always)]
+fn hash2i(ix: i32, iy: i32) -> f32 {
+    let mut h = (ix as u32)
+        .wrapping_mul(0x9E37_79B1)
+        ^ (iy as u32).wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297A_2D39);
+    h ^= h >> 15;
+    (h & 0x00FF_FFFF) as f32 * (1.0 / 16_777_216.0)
+}
 
-        color = mix(c_bg, island, u_intensity);
-        float h = hash12(floor(gl_FragCoord.xy));
-        color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
+#[inline(always)]
+fn vnoise(x: f32, y: f32) -> f32 {
+    let fx = x.floor();
+    let fy = y.floor();
+    let ix = fx as i32;
+    let iy = fy as i32;
+    let dx = x - fx;
+    let dy = y - fy;
+    let ux = dx * dx * (3.0 - 2.0 * dx);
+    let uy = dy * dy * (3.0 - 2.0 * dy);
+    let a = hash2i(ix, iy);
+    let b = hash2i(ix.wrapping_add(1), iy);
+    let c = hash2i(ix, iy.wrapping_add(1));
+    let d = hash2i(ix.wrapping_add(1), iy.wrapping_add(1));
+    let ab = a + (b - a) * ux;
+    let cd = c + (d - c) * ux;
+    ab + (cd - ab) * uy
+}
+
+#[inline]
+fn fbm_octaves<const N: usize>(mut x: f32, mut y: f32) -> f32 {
+    let mut v = 0.0_f32;
+    let mut amp = 0.5_f32;
+    for _ in 0..N {
+        v += amp * vnoise(x, y);
+        let nx = (0.80 * x - 0.60 * y) * 2.03 + 13.7;
+        let ny = (0.60 * x + 0.80 * y) * 2.03 + 29.1;
+        x = nx;
+        y = ny;
+        amp *= 0.5;
+    }
+    v
+}
+
+#[inline(always)]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline(always)]
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+#[inline(always)]
+fn to_c32_rgb(rgb: [f32; 3]) -> Color32 {
+    Color32::from_rgb(
+        (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+        (rgb[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Render the fixed `320x200` fBm / wave frame deterministically onto `pixels`.
+fn render_bg_pixels(
+    pixels: &mut Vec<Color32>,
+    dark: bool,
+    cols: [[f32; 3]; 3],
+    intensity: f32,
+    breath: f32,
+    now: f32,
+    preset: &str,
+) {
+    pixels.clear();
+    pixels.reserve(BG_W * BG_H);
+    let wp = preset_wave_params(preset);
+
+    if dark {
+        let t = now * 0.14;
+        let c_peak = lerp3(cols[2], [0.8471, 0.9529, 0.8627], 0.55); // #D8F3DC
+        let c_core = lerp3(cols[2], [0.9686, 0.6980, 0.4039], 0.72); // #F7B267
+        let inv_w = 1.0 / BG_W as f32;
+        let inv_h = 1.0 / BG_H as f32;
+
+        for y in 0..BG_H {
+            let py = ((y as f32 + 0.5) * inv_h - 0.5) * wp.freq;
+            for x in 0..BG_W {
+                let px = ((x as f32 + 0.5) * inv_w - 0.5) * wp.freq;
+                let qx = fbm_octaves::<3>(px + wp.phase_q[0] + t * 0.55, py + wp.phase_q[1] - t * 0.42);
+                let qy = fbm_octaves::<3>(px + wp.phase_q[2] - t * 0.38, py + wp.phase_q[3] + t * 0.48);
+                let rx = fbm_octaves::<3>(px + 2.1 * qx + wp.phase_r[0] + t * 0.25, py + 2.1 * qy + wp.phase_r[1] + t * 0.25);
+                let ry = fbm_octaves::<3>(px + 2.1 * qx + wp.phase_r[2] - t * 0.22, py + 2.1 * qy + wp.phase_r[3] - t * 0.22);
+                let raw = fbm_octaves::<4>(px + 1.85 * rx + wp.phase_fin[0], py + 1.85 * ry + wp.phase_fin[1]);
+                // Normalize 4-octave sum (max 0.9375, mean 0.46875) & expand contrast around 0.50
+                // so v < 0.54 keeps ~60-68% clean matte #131416 while bright cores reach #D8F3DC / #F7B267.
+                let n = raw * (1.0 / 0.9375);
+                let v = (((n - 0.50) * 2.45 + 0.380) * breath).clamp(0.0, 1.0);
+
+                let mut island = DARK_BG_RGB;
+                if v > 0.54 {
+                    island = lerp3(island, cols[0], smoothstep(0.54, 0.62, v));
+                    island = lerp3(island, cols[1], smoothstep(0.62, 0.71, v));
+                    island = lerp3(island, cols[2], smoothstep(0.71, 0.81, v));
+                    island = lerp3(island, c_peak, smoothstep(0.81, 0.90, v));
+                    island = lerp3(island, c_core, smoothstep(0.90, 1.00, v));
+                }
+                pixels.push(to_c32_rgb(lerp3(DARK_BG_RGB, island, intensity)));
+            }
+        }
     } else {
-        // Light mode: vivid emerald-blue concentric Noise Gradient over cool pearl #E4EDF5
-        float t = u_time * 0.42;
-        vec2 warp = vec2(
-            sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
-            cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
-        );
-        vec2 wuv = uv + warp;
-        vec2 c1 = vec2(0.08, 0.94);
-        vec2 c2 = vec2(0.92, 0.06);
-        float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
-        float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
-        float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
-        float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
-        float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
-        vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
-        grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
-        vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
-        float radial = length(centered);
-        float edge_mask = smoothstep(0.24, 0.96, radial);
-        float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
-        vec3 base = vec3(0.894, 0.929, 0.961); // #E4EDF5
-        color = mix(base, grad, clamp(wave_envelope * 0.76 * u_intensity, 0.0, 0.88));
-        float h = hash12(floor(gl_FragCoord.xy));
-        float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
-        color = clamp(color + vec3(g_light), 0.0, 1.0);
-    }
+        let t = now * 0.42;
+        let inv_w = 1.0 / BG_W as f32;
+        let inv_h = 1.0 / BG_H as f32;
 
-    frag_color = vec4(color, 1.0);
-}
-"#;
+        for y in 0..BG_H {
+            let uv_y = (y as f32 + 0.5) * inv_h;
+            let wy_base = fast_sin(uv_y * 4.2 + t + wp.light_phase[0]) * 0.075;
+            let wy_cross = fast_sin(uv_y * 3.4 + t * 0.6 + wp.light_phase[0]) * 0.045;
+            let x_blend_y = (uv_y - 0.5) * 1.62;
 
-const VERT_SRC_130: &str = r#"#version 130
-in vec2 a_pos;
-void main() {
-    gl_Position = vec4(a_pos, 0.0, 1.0);
-}
-"#;
+            for x in 0..BG_W {
+                let uv_x = (x as f32 + 0.5) * inv_w;
+                let wx = uv_x
+                    + wy_base
+                    + fast_cos(uv_x * 3.1 - t * 0.7 + wp.light_phase[1]) * 0.045;
+                let wy = uv_y
+                    + fast_cos(uv_x * 3.8 - t * 0.85 + wp.light_phase[1]) * 0.075
+                    + wy_cross;
 
-const FRAG_SRC_130: &str = r#"#version 130
-uniform vec2  u_resolution;
-uniform vec2  u_logical_size;
-uniform float u_time;
-uniform float u_dark;
-uniform float u_grain;
-uniform float u_breath;
-uniform float u_intensity;
-uniform vec3  u_col0;
-uniform vec3  u_col1;
-uniform vec3  u_col2;
+                let dx1 = (wx - 0.08) * (BG_ASPECT * 0.78);
+                let dy1 = wy - 0.94;
+                let d1 = (dx1 * dx1 + dy1 * dy1).sqrt();
 
-out vec4 frag_color;
+                let dx2 = (wx - 0.92) * (BG_ASPECT * 0.78);
+                let dy2 = wy - 0.06;
+                let d2 = (dx2 * dx2 + dy2 * dy2).sqrt();
 
-float hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
+                let wave1 = 0.5 + 0.5 * fast_sin(d1 * wp.light_freq[0] - t * 1.4 + wp.light_phase[0]);
+                let wave2 = 0.5 + 0.5 * fast_sin(d2 * wp.light_freq[1] + t * 1.2 + wp.light_phase[1]);
+                let band = wave1 + (wave2 - wave1) * smoothstep(0.25, 0.75, uv_x);
 
-float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash12(i);
-    float b = hash12(i + vec2(1.0, 0.0));
-    float c = hash12(i + vec2(0.0, 1.0));
-    float d = hash12(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
+                let mut grad = lerp3(cols[0], cols[1], smoothstep(0.05, 0.58, band));
+                grad = lerp3(
+                    grad,
+                    cols[2],
+                    smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3),
+                );
 
-float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-    for (int i = 0; i < 4; i++) {
-        v += a * vnoise(p);
-        p = rot * p * 2.03 + vec2(13.7, 29.1);
-        a *= 0.5;
-    }
-    return v;
-}
-
-void main() {
-    vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
-    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
-    vec3 color;
-
-    if (u_dark > 0.5) {
-        float t = u_time * 0.14;
-        vec2 logical_pos = (uv - 0.5) * max(u_logical_size, vec2(1.0));
-        vec2 p = (logical_pos / vec2(1280.0, 800.0)) * 2.25;
-        vec2 q = vec2(
-            fbm(p + vec2(t * 0.55, -t * 0.42)),
-            fbm(p + vec2(5.2, 1.3) + vec2(-t * 0.38, t * 0.48))
-        );
-        vec2 r = vec2(
-            fbm(p + 2.1 * q + vec2(1.7, 9.2) + t * 0.25),
-            fbm(p + 2.1 * q + vec2(8.3, 2.8) - t * 0.22)
-        );
-        float raw = fbm(p + 1.85 * r);
-        float v = clamp(raw * 1.15 * u_breath, 0.0, 1.0);
-
-        vec3 c_bg   = vec3(0.0745, 0.0784, 0.0863);
-        vec3 c_peak = mix(u_col2, vec3(0.8471, 0.9529, 0.8627), 0.55);
-        vec3 c_core = mix(u_col2, vec3(0.9686, 0.6980, 0.4039), 0.72);
-
-        vec3 island = c_bg;
-        island = mix(island, u_col0, smoothstep(0.54, 0.62, v));
-        island = mix(island, u_col1, smoothstep(0.62, 0.70, v));
-        island = mix(island, u_col2, smoothstep(0.70, 0.80, v));
-        island = mix(island, c_peak, smoothstep(0.80, 0.90, v));
-        island = mix(island, c_core, smoothstep(0.90, 1.00, v));
-
-        color = mix(c_bg, island, u_intensity);
-        float h = hash12(floor(gl_FragCoord.xy));
-        color = clamp(color + vec3((h - 0.5) * u_grain), 0.0, 1.0);
-    } else {
-        float t = u_time * 0.42;
-        vec2 warp = vec2(
-            sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
-            cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
-        );
-        vec2 wuv = uv + warp;
-        vec2 c1 = vec2(0.08, 0.94);
-        vec2 c2 = vec2(0.92, 0.06);
-        float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
-        float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
-        float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
-        float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
-        float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
-        vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
-        grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
-        vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
-        float radial = length(centered);
-        float edge_mask = smoothstep(0.24, 0.96, radial);
-        float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
-        vec3 base = vec3(0.894, 0.929, 0.961);
-        color = mix(base, grad, clamp(wave_envelope * 0.76 * u_intensity, 0.0, 0.88));
-        float h = hash12(floor(gl_FragCoord.xy));
-        float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
-        color = clamp(color + vec3(g_light), 0.0, 1.0);
-    }
-
-    frag_color = vec4(color, 1.0);
-}
-"#;
-
-struct WaveShaderProgram {
-    program: glow::Program,
-    vao: glow::VertexArray,
-    _vbo: glow::Buffer,
-    u_resolution: Option<glow::UniformLocation>,
-    u_logical_size: Option<glow::UniformLocation>,
-    u_time: Option<glow::UniformLocation>,
-    u_dark: Option<glow::UniformLocation>,
-    u_grain: Option<glow::UniformLocation>,
-    u_breath: Option<glow::UniformLocation>,
-    u_intensity: Option<glow::UniformLocation>,
-    u_col0: Option<glow::UniformLocation>,
-    u_col1: Option<glow::UniformLocation>,
-    u_col2: Option<glow::UniformLocation>,
-}
-
-impl WaveShaderProgram {
-    unsafe fn compile(gl: &glow::Context) -> Option<Self> {
-        unsafe { Self::compile_pair(gl, VERT_SRC, FRAG_SRC) }
-            .or_else(|| unsafe { Self::compile_pair(gl, VERT_SRC_130, FRAG_SRC_130) })
-    }
-
-    unsafe fn compile_pair(gl: &glow::Context, vert_src: &str, frag_src: &str) -> Option<Self> {
-        use glow::HasContext as _;
-        unsafe {
-            let program = gl.create_program().ok()?;
-            let vert = gl.create_shader(glow::VERTEX_SHADER).ok()?;
-            gl.shader_source(vert, vert_src);
-            gl.compile_shader(vert);
-            if !gl.get_shader_compile_status(vert) {
-                gl.delete_shader(vert);
-                gl.delete_program(program);
-                return None;
+                let cx = (uv_x - 0.5) * 1.42;
+                let radial = (cx * cx + x_blend_y * x_blend_y).sqrt();
+                let edge_mask = smoothstep(0.24, 0.96, radial);
+                let wave_envelope = edge_mask * (0.58 + 0.42 * (wave1 + wave2) * 0.5) * breath;
+                let mix_t = (wave_envelope * 0.76 * intensity).clamp(0.0, 0.88);
+                pixels.push(to_c32_rgb(lerp3(LIGHT_BG_RGB, grad, mix_t)));
             }
-            let frag = gl.create_shader(glow::FRAGMENT_SHADER).ok()?;
-            gl.shader_source(frag, frag_src);
-            gl.compile_shader(frag);
-            if !gl.get_shader_compile_status(frag) {
-                gl.delete_shader(vert);
-                gl.delete_shader(frag);
-                gl.delete_program(program);
-                return None;
-            }
-            gl.attach_shader(program, vert);
-            gl.attach_shader(program, frag);
-            gl.bind_attrib_location(program, 0, "a_pos");
-            gl.link_program(program);
-            gl.detach_shader(program, vert);
-            gl.detach_shader(program, frag);
-            gl.delete_shader(vert);
-            gl.delete_shader(frag);
-            if !gl.get_program_link_status(program) {
-                gl.delete_program(program);
-                return None;
-            }
-            let vao = gl.create_vertex_array().ok()?;
-            let vbo = gl.create_buffer().ok()?;
-            let verts: [f32; 6] = [-1.0, -1.0, 3.0, -1.0, -1.0, 3.0];
-            let bytes: &[u8] = std::slice::from_raw_parts(
-                verts.as_ptr().cast::<u8>(),
-                std::mem::size_of_val(&verts),
-            );
-            gl.bind_vertex_array(Some(vao));
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
-            gl.enable_vertex_attrib_array(0);
-            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
-            gl.bind_vertex_array(None);
-            gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            Some(Self {
-                u_resolution: gl.get_uniform_location(program, "u_resolution"),
-                u_logical_size: gl.get_uniform_location(program, "u_logical_size"),
-                u_time: gl.get_uniform_location(program, "u_time"),
-                u_dark: gl.get_uniform_location(program, "u_dark"),
-                u_grain: gl.get_uniform_location(program, "u_grain"),
-                u_breath: gl.get_uniform_location(program, "u_breath"),
-                u_intensity: gl.get_uniform_location(program, "u_intensity"),
-                u_col0: gl.get_uniform_location(program, "u_col0"),
-                u_col1: gl.get_uniform_location(program, "u_col1"),
-                u_col2: gl.get_uniform_location(program, "u_col2"),
-                program,
-                vao,
-                _vbo: vbo,
-            })
         }
     }
 }
 
-/// Persistent per-window state for GLSL shader handle, color transitions & timers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BgRenderKey {
+    dark: bool,
+    cols_q: [[u8; 3]; 3],
+    intensity_q: u8,
+    breath_q: u8,
+    preset: &'static str,
+}
+
+/// Persistent per-window state for deterministic background texture, color transitions & timers.
 #[derive(Default)]
 pub(super) struct StatusFx {
-    shader: Arc<Mutex<Option<WaveShaderProgram>>>,
-    shader_attempted: Arc<Mutex<bool>>,
+    bg_texture: Option<TextureHandle>,
+    bg_pixels: Vec<Color32>,
+    last_bg_gen_time: f64,
+    last_bg_key: Option<BgRenderKey>,
     blended_cols: Option<[[f32; 3]; 3]>,
     last_time: Option<f64>,
     last_mode: StatusMode,
@@ -703,7 +658,7 @@ impl StatusFx {
         }
     }
 
-    /// Paint the GLSL concentric wave + 1:1 physical-pixel film grain shader.
+    /// Paint the deterministic fixed-resolution fBm / wave texture + 1:1 physical-pixel film grain.
     pub(super) fn paint_noise_gradient(
         &mut self,
         ctx: &Context,
@@ -713,85 +668,91 @@ impl StatusFx {
         mode: StatusMode,
         cols: [[f32; 3]; 3],
         intensity: f32,
+        preset: &str,
     ) {
         if !rect.is_positive() {
             return;
         }
         let intensity = intensity.clamp(0.0, 1.0);
-        // Cool pearl (#E4EDF5) or matte charcoal (#131416) fallback behind callback,
-        // plus a GPU-independent Mesh wave + 1:1 grain fallback if GLSL isn't available.
-        let fallback_bg = if theme.dark {
-            Color32::from_rgb(19, 20, 22) // #131416
-        } else {
-            Color32::from_rgb(228, 237, 245) // #E4EDF5
-        };
-        painter.rect_filled(rect, 0.0, fallback_bg);
-
-        let now = if theme.anim_fast > 0 {
-            ctx.input(|i| i.time) as f32
+        let now_f64 = if theme.anim_fast > 0 {
+            ctx.input(|i| i.time)
         } else {
             0.0
         };
+        let now = now_f64 as f32;
         let breath = if mode == StatusMode::Connecting && theme.anim_fast > 0 {
-            0.84 + 0.16 * (0.5 + 0.5 * (now * 2.8).sin())
+            0.84 + 0.16 * (0.5 + 0.5 * fast_sin(now * 2.8))
         } else {
             1.0
         };
-        // Always paint the animated Mesh wave gradient underneath the GLSL callback:
-        // when GLSL renders (opaque alpha=1.0), it cleanly replaces this layer;
-        // if any driver ever skips the GLSL callback, animated waves/islands still show!
-        paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath, intensity);
-        let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
-        let grain = if theme.dark { 0.115_f32 } else { 0.045_f32 }; // dense analog 1:1 grain
-        let logical_w = rect.width();
-        let logical_h = rect.height();
-        let shader = Arc::clone(&self.shader);
-        let attempted = Arc::clone(&self.shader_attempted);
+        let preset_id = normalize_gradient_preset(preset);
+        let q_u8 = |v: f32| -> u8 { (v * 255.0).round().clamp(0.0, 255.0) as u8 };
+        let key = BgRenderKey {
+            dark: theme.dark,
+            cols_q: [
+                [q_u8(cols[0][0]), q_u8(cols[0][1]), q_u8(cols[0][2])],
+                [q_u8(cols[1][0]), q_u8(cols[1][1]), q_u8(cols[1][2])],
+                [q_u8(cols[2][0]), q_u8(cols[2][1]), q_u8(cols[2][2])],
+            ],
+            intensity_q: q_u8(intensity),
+            breath_q: q_u8(breath),
+            preset: preset_id,
+        };
 
-        let callback = egui_glow::CallbackFn::new(move |info, glow_painter| {
-            use glow::HasContext as _;
-            let gl = glow_painter.gl();
-            let mut guard = shader.lock();
-            if guard.is_none() {
-                let mut tried = attempted.lock();
-                if !*tried {
-                    *tried = true;
-                    *guard = unsafe { WaveShaderProgram::compile(gl) };
-                }
-            }
-            let Some(prog) = guard.as_ref() else {
-                return;
+        let needs_regen = self.bg_texture.is_none()
+            || self.last_bg_key != Some(key)
+            || (theme.anim_fast > 0 && (now_f64 - self.last_bg_gen_time).abs() >= 0.016);
+
+        if needs_regen {
+            render_bg_pixels(
+                &mut self.bg_pixels,
+                theme.dark,
+                cols,
+                intensity,
+                breath,
+                now,
+                preset_id,
+            );
+            let img = ColorImage {
+                size: [BG_W, BG_H],
+                source_size: Vec2::new(BG_W as f32, BG_H as f32),
+                pixels: self.bg_pixels.clone(),
             };
-            let vp = info.viewport_in_pixels();
-            unsafe {
-                gl.disable(glow::DEPTH_TEST);
-                gl.disable(glow::CULL_FACE);
-                gl.use_program(Some(prog.program));
-                gl.uniform_2_f32(
-                    prog.u_resolution.as_ref(),
-                    vp.width_px as f32,
-                    vp.height_px as f32,
-                );
-                gl.uniform_2_f32(prog.u_logical_size.as_ref(), logical_w, logical_h);
-                gl.uniform_1_f32(prog.u_time.as_ref(), now);
-                gl.uniform_1_f32(prog.u_dark.as_ref(), dark);
-                gl.uniform_1_f32(prog.u_grain.as_ref(), grain);
-                gl.uniform_1_f32(prog.u_breath.as_ref(), breath);
-                gl.uniform_1_f32(prog.u_intensity.as_ref(), intensity);
-                gl.uniform_3_f32(prog.u_col0.as_ref(), cols[0][0], cols[0][1], cols[0][2]);
-                gl.uniform_3_f32(prog.u_col1.as_ref(), cols[1][0], cols[1][1], cols[1][2]);
-                gl.uniform_3_f32(prog.u_col2.as_ref(), cols[2][0], cols[2][1], cols[2][2]);
-                gl.bind_vertex_array(Some(prog.vao));
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-                gl.bind_vertex_array(None);
-                gl.use_program(None);
+            if let Some(handle) = self.bg_texture.as_mut() {
+                handle.set(img, TextureOptions::LINEAR);
+            } else {
+                self.bg_texture = Some(ctx.load_texture(
+                    "remontyash-bg-fbm",
+                    img,
+                    TextureOptions::LINEAR,
+                ));
             }
-        });
+            self.last_bg_gen_time = now_f64;
+            self.last_bg_key = Some(key);
+        }
 
-        painter.add(PaintCallback {
+        if let Some(tex) = self.bg_texture.as_ref() {
+            painter.image(
+                tex.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+
+        // Tile 1:1 physical-pixel monochrome film grain across the full window.
+        let noise_id = super::widgets::card_noise_texture(ctx);
+        let ppp = ctx.pixels_per_point();
+        let uv = Rect::from_min_max(
+            pos2(0.0, 0.0),
+            pos2((rect.width() * ppp) / 128.0, (rect.height() * ppp) / 128.0),
+        );
+        painter.image(
+            noise_id,
             rect,
-            callback: Arc::new(callback),
-        });
+            uv,
+            Color32::from_white_alpha(if theme.dark { 26 } else { 18 }),
+        );
     }
 
     /// Paint the inward Metro-door perimeter glow:
@@ -966,139 +927,6 @@ impl StatusFx {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_mesh_wave_fallback(
-    ctx: &Context,
-    painter: &Painter,
-    rect: Rect,
-    dark: bool,
-    cols: [[f32; 3]; 3],
-    time: f32,
-    breath: f32,
-    intensity: f32,
-) {
-    let to_c32 = |rgb: [f32; 3], a: f32| -> Color32 {
-        Color32::from_rgba_unmultiplied(
-            (rgb[0] * 255.0).clamp(0.0, 255.0) as u8,
-            (rgb[1] * 255.0).clamp(0.0, 255.0) as u8,
-            (rgb[2] * 255.0).clamp(0.0, 255.0) as u8,
-            (a * 255.0).clamp(0.0, 255.0) as u8,
-        )
-    };
-    // Normalized to logical 1280x800 reference so appearance stays consistent across displays.
-    let ref_dim = 1280.0_f32.min(rect.width().max(rect.height()) * 1.15);
-    let draw_blob = |center: Pos2, radius: f32, col: Color32| {
-        let mut mesh = Mesh::default();
-        const SEGS: usize = 32;
-        mesh.vertices.reserve(SEGS + 1);
-        mesh.indices.reserve(SEGS * 3);
-        mesh.vertices.push(Vertex {
-            pos: center,
-            uv: egui::epaint::WHITE_UV,
-            color: col,
-        });
-        for i in 0..SEGS {
-            let a = (i as f32 / SEGS as f32) * std::f32::consts::TAU;
-            mesh.vertices.push(Vertex {
-                pos: pos2(center.x + radius * a.cos(), center.y + radius * a.sin()),
-                uv: egui::epaint::WHITE_UV,
-                color: Color32::TRANSPARENT,
-            });
-        }
-        for i in 0..SEGS as u32 {
-            let next = (i + 1) % SEGS as u32;
-            mesh.add_triangle(0, 1 + i, 1 + next);
-        }
-        painter.add(Shape::mesh(mesh));
-    };
-
-    if dark {
-        let peak = [
-            cols[2][0] * 0.45 + 0.8471 * 0.55,
-            cols[2][1] * 0.45 + 0.9529 * 0.55,
-            cols[2][2] * 0.45 + 0.8627 * 0.55,
-        ];
-        let core = [
-            cols[2][0] * 0.28 + 0.9686 * 0.72,
-            cols[2][1] * 0.28 + 0.6980 * 0.72,
-            cols[2][2] * 0.28 + 0.4039 * 0.72,
-        ];
-        let islands = [
-            pos2(
-                rect.left() + rect.width() * (0.18 + 0.07 * (time * 0.45).sin()),
-                rect.top() + rect.height() * (0.22 + 0.06 * (time * 0.35).cos()),
-            ),
-            pos2(
-                rect.right() - rect.width() * (0.20 + 0.07 * (time * 0.40).cos()),
-                rect.bottom() - rect.height() * (0.22 + 0.07 * (time * 0.50).sin()),
-            ),
-            pos2(
-                rect.right() - rect.width() * (0.18 + 0.05 * (time * 0.55).sin()),
-                rect.top() + rect.height() * (0.20 + 0.05 * (time * 0.42).sin()),
-            ),
-        ];
-        let ramp = [
-            (0.28, cols[0], 0.70),
-            (0.21, cols[1], 0.78),
-            (0.15, cols[2], 0.84),
-            (0.10, peak, 0.88),
-            (0.05, core, 0.90),
-        ];
-        for center in islands {
-            for (r_frac, rgb, a) in ramp {
-                draw_blob(center, ref_dim * r_frac, to_c32(rgb, a * breath * intensity));
-            }
-        }
-    } else {
-        let strength = 0.64 * breath * intensity;
-        let dim = rect.width().max(rect.height());
-        let blobs = [
-            (
-                pos2(
-                    rect.left() + rect.width() * (0.10 + 0.12 * (time * 0.95).sin()),
-                    rect.top() + rect.height() * (0.14 + 0.10 * (time * 0.85).cos()),
-                ),
-                dim * 0.64,
-                cols[0],
-            ),
-            (
-                pos2(
-                    rect.right() - rect.width() * (0.10 + 0.12 * (time * 0.90).cos()),
-                    rect.bottom() - rect.height() * (0.12 + 0.10 * (time * 1.05).sin()),
-                ),
-                dim * 0.68,
-                cols[1],
-            ),
-            (
-                pos2(
-                    rect.right() - rect.width() * (0.14 + 0.10 * (time * 1.15).sin()),
-                    rect.top() + rect.height() * (0.16 + 0.12 * (time * 0.80).sin()),
-                ),
-                dim * 0.54,
-                cols[2],
-            ),
-        ];
-        for (center, radius, rgb) in blobs {
-            draw_blob(center, radius, to_c32(rgb, strength));
-        }
-    }
-
-    // Tile 1:1 physical-pixel film grain across the full window even when GLSL
-    // is skipped on an iGPU/driver, matching the crisp grain inside cards.
-    let noise_id = super::widgets::card_noise_texture(ctx);
-    let ppp = ctx.pixels_per_point();
-    let uv = Rect::from_min_max(
-        pos2(0.0, 0.0),
-        pos2((rect.width() * ppp) / 128.0, (rect.height() * ppp) / 128.0),
-    );
-    painter.image(
-        noise_id,
-        rect,
-        uv,
-        Color32::from_white_alpha(if dark { 26 } else { 18 }),
-    );
-}
-
 fn paint_inward_vignette(painter: &Painter, rect: Rect, depth: f32, edge_color: Color32) {
     let d = depth.min(rect.width() * 0.25).min(rect.height() * 0.25);
     if d <= 0.5 {
@@ -1176,4 +1004,58 @@ fn paint_inward_ribbon_segment(
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_bg_generation_is_deterministic_and_preserves_matte_balance() {
+        let cols = StatusFx::target_palette(StatusMode::Idle, "wrapped", true);
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        render_bg_pixels(&mut a, true, cols, 1.0, 1.0, 0.0, "wrapped");
+        render_bg_pixels(&mut b, true, cols, 1.0, 1.0, 0.0, "wrapped");
+
+        assert_eq!(a.len(), BG_W * BG_H);
+        assert_eq!(a, b);
+
+        let dark_bg = Color32::from_rgb(19, 20, 22);
+        let dark_count = a.iter().filter(|&&c| c == dark_bg).count();
+        let bright_count = a.iter().filter(|&&c| c.r() > 120 || c.g() > 140).count();
+        let dark_ratio = dark_count as f32 / a.len() as f32;
+        let bright_ratio = bright_count as f32 / a.len() as f32;
+        assert!(
+            (0.54..=0.76).contains(&dark_ratio),
+            "expected ~55-75% #131416 matte ratio, got {dark_ratio:.3}"
+        );
+        assert!(
+            bright_ratio >= 0.01,
+            "expected bright island contours, got bright_ratio={bright_ratio:.4}"
+        );
+    }
+
+    #[test]
+    fn presets_produce_distinct_deterministic_frames_and_respect_zero_intensity() {
+        let wrapped_cols = StatusFx::target_palette(StatusMode::Idle, "wrapped", true);
+        let mut zero_dark = Vec::new();
+        render_bg_pixels(&mut zero_dark, true, wrapped_cols, 0.0, 1.0, 1.25, "wrapped");
+        assert!(zero_dark.iter().all(|&c| c == Color32::from_rgb(19, 20, 22)));
+
+        let mut zero_light = Vec::new();
+        render_bg_pixels(&mut zero_light, false, wrapped_cols, 0.0, 1.0, 1.25, "wrapped");
+        assert!(zero_light.iter().all(|&c| c == Color32::from_rgb(228, 237, 245)));
+
+        let mut prev: Option<Vec<Color32>> = None;
+        for &(id, _) in GRADIENT_PRESETS {
+            let cols = StatusFx::target_palette(StatusMode::Idle, id, true);
+            let mut buf = Vec::new();
+            render_bg_pixels(&mut buf, true, cols, 1.0, 1.0, 0.5, id);
+            if let Some(p) = prev.as_ref() {
+                assert_ne!(&buf, p, "preset {id} matched previous preset frame");
+            }
+            prev = Some(buf);
+        }
+    }
 }

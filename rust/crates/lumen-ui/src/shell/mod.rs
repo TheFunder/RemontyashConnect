@@ -966,7 +966,7 @@ impl ShellApp {
             .show(root, |ui| {
                 let full = ui.max_rect();
 
-                // Signature RemontyashConnect GLSL concentric wave / fBm + 1:1 film grain shader.
+                // Deterministic fixed-resolution fBm / wave texture + 1:1 physical-pixel film grain.
                 let bg_intensity =
                     (self.bridge.settings().ui_transparency_strength.clamp(0, 100) as f32) / 100.0;
                 self.status_fx.paint_noise_gradient(
@@ -977,6 +977,7 @@ impl ShellApp {
                     status_mode,
                     status_blobs,
                     bg_intensity,
+                    &gradient_preset,
                 );
 
                 // Optional user wallpaper layered over the base if configured.
