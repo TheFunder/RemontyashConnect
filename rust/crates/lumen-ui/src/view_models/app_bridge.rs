@@ -1018,6 +1018,7 @@ impl AppBridge {
             controller.start_deferred_services();
         }
         self.prefetch_component_versions();
+        self.start_app_update_check(true);
         if self.settings_cached.resource_update_check {
             self.start_resource_update_check();
         }
@@ -3603,13 +3604,7 @@ impl AppBridge {
     /// Python `_start_app_update_check`. The ported `app_update_check`
     /// performs release discovery; the shell receives progress via
     /// [`UiEvent::AppUpdateState`].
-    pub fn start_app_update_check(&mut self, _silent: bool) {
-        // Automatic application updates are disabled for RemontyashConnect.
-        let _ = self.quitting;
-    }
-
-    #[allow(dead_code)]
-    fn _disabled_start_app_update_check(&mut self, silent: bool) {
+    pub fn start_app_update_check(&mut self, silent: bool) {
         if self.quitting || self.app_update_in_progress() {
             return;
         }
@@ -3653,7 +3648,7 @@ impl AppBridge {
                 let payload = json!({"phase": "available", "version": update.version, "notes": notes, "isDowngrade": update.is_downgrade});
                 let automatic = lumen_app::app_update_check::should_auto_install(
                     Some(&update),
-                    self.settings_cached.app_auto_update,
+                    true,
                 );
                 if silent {
                     let key = if update.is_downgrade {

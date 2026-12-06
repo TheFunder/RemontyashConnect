@@ -140,6 +140,64 @@ void main() {
 }
 "#;
 
+const VERT_SRC_130: &str = r#"#version 130
+void main() {
+    vec2 pos = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+const FRAG_SRC_130: &str = r#"#version 130
+uniform vec2  u_resolution;
+uniform float u_time;
+uniform float u_dark;
+uniform float u_grain;
+uniform float u_breath;
+uniform vec3  u_col0;
+uniform vec3  u_col1;
+uniform vec3  u_col2;
+
+out vec4 frag_color;
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / max(u_resolution, vec2(1.0));
+    float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+    float t = u_time * 0.42;
+    vec2 warp = vec2(
+        sin(uv.y * 4.2 + t) * 0.075 + cos(uv.x * 3.1 - t * 0.7) * 0.045,
+        cos(uv.x * 3.8 - t * 0.85) * 0.075 + sin(uv.y * 3.4 + t * 0.6) * 0.045
+    );
+    vec2 wuv = uv + warp;
+    vec2 c1 = vec2(0.08, 0.94);
+    vec2 c2 = vec2(0.92, 0.06);
+    float d1 = length((wuv - c1) * vec2(aspect * 0.78, 1.0));
+    float d2 = length((wuv - c2) * vec2(aspect * 0.78, 1.0));
+    float wave1 = 0.5 + 0.5 * sin(d1 * 11.5 - t * 1.4);
+    float wave2 = 0.5 + 0.5 * sin(d2 * 10.5 + t * 1.2);
+    float band  = mix(wave1, wave2, smoothstep(0.25, 0.75, uv.x));
+    vec3 grad = mix(u_col0, u_col1, smoothstep(0.05, 0.58, band));
+    grad = mix(grad, u_col2, smoothstep(0.45, 0.96, wave2 * 0.7 + (1.0 - wave1) * 0.3));
+    vec2 centered = (uv - 0.5) * vec2(1.42, 1.62);
+    float radial = length(centered);
+    float edge_mask = smoothstep(0.24, 0.96, radial);
+    float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
+    vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark);
+    float mix_strength = mix(0.62, 0.78, u_dark);
+    vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
+    float h = hash12(floor(gl_FragCoord.xy));
+    float g_dark  = (h - 0.5) * u_grain;
+    float g_light = -(h * 0.85 + 0.15) * u_grain + 0.25 * u_grain;
+    color = clamp(color + vec3(mix(g_light, g_dark, u_dark)), 0.0, 1.0);
+    frag_color = vec4(color, 1.0);
+}
+"#;
+
 struct WaveShaderProgram {
     program: glow::Program,
     vao: glow::VertexArray,
@@ -155,11 +213,16 @@ struct WaveShaderProgram {
 
 impl WaveShaderProgram {
     unsafe fn compile(gl: &glow::Context) -> Option<Self> {
+        unsafe { Self::compile_pair(gl, VERT_SRC, FRAG_SRC) }
+            .or_else(|| unsafe { Self::compile_pair(gl, VERT_SRC_130, FRAG_SRC_130) })
+    }
+
+    unsafe fn compile_pair(gl: &glow::Context, vert_src: &str, frag_src: &str) -> Option<Self> {
         use glow::HasContext as _;
         unsafe {
             let program = gl.create_program().ok()?;
             let vert = gl.create_shader(glow::VERTEX_SHADER).ok()?;
-            gl.shader_source(vert, VERT_SRC);
+            gl.shader_source(vert, vert_src);
             gl.compile_shader(vert);
             if !gl.get_shader_compile_status(vert) {
                 gl.delete_shader(vert);
@@ -167,7 +230,7 @@ impl WaveShaderProgram {
                 return None;
             }
             let frag = gl.create_shader(glow::FRAGMENT_SHADER).ok()?;
-            gl.shader_source(frag, FRAG_SRC);
+            gl.shader_source(frag, frag_src);
             gl.compile_shader(frag);
             if !gl.get_shader_compile_status(frag) {
                 gl.delete_shader(vert);
@@ -532,7 +595,8 @@ impl StatusFx {
         if !rect.is_positive() {
             return;
         }
-        // Milky-pearl (#F3F5F9) or charcoal (#131416) fallback behind callback.
+        // Milky-pearl (#F3F5F9) or charcoal (#131416) fallback behind callback,
+        // plus a GPU-independent Mesh wave + 1:1 grain fallback if GLSL isn't available.
         let fallback_bg = if theme.dark {
             Color32::from_rgb(19, 20, 22) // #131416
         } else {
@@ -550,6 +614,9 @@ impl StatusFx {
         } else {
             1.0
         };
+        if *self.shader_attempted.lock() && self.shader.lock().is_none() {
+            paint_mesh_wave_fallback(painter, rect, theme.dark, cols, now, breath);
+        }
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
         let grain = if theme.dark { 0.105_f32 } else { 0.035_f32 }; // 1:1 grain (0.105 dark / 0.035 delicate light)
         let shader = Arc::clone(&self.shader);
@@ -766,6 +833,75 @@ impl StatusFx {
                 theme.text_muted,
             );
         }
+    }
+}
+
+fn paint_mesh_wave_fallback(
+    painter: &Painter,
+    rect: Rect,
+    dark: bool,
+    cols: [[f32; 3]; 3],
+    time: f32,
+    breath: f32,
+) {
+    let to_c32 = |rgb: [f32; 3], a: f32| -> Color32 {
+        Color32::from_rgba_unmultiplied(
+            (rgb[0] * 255.0).clamp(0.0, 255.0) as u8,
+            (rgb[1] * 255.0).clamp(0.0, 255.0) as u8,
+            (rgb[2] * 255.0).clamp(0.0, 255.0) as u8,
+            (a * 255.0).clamp(0.0, 255.0) as u8,
+        )
+    };
+    let strength = (if dark { 0.52 } else { 0.48 }) * breath;
+    let blobs = [
+        (
+            pos2(
+                rect.left() + rect.width() * (0.10 + 0.04 * (time * 0.6).sin()),
+                rect.top() + rect.height() * (0.12 + 0.04 * (time * 0.5).cos()),
+            ),
+            rect.width().max(rect.height()) * 0.62,
+            cols[0],
+        ),
+        (
+            pos2(
+                rect.right() - rect.width() * (0.10 + 0.04 * (time * 0.5).cos()),
+                rect.bottom() - rect.height() * (0.12 + 0.04 * (time * 0.6).sin()),
+            ),
+            rect.width().max(rect.height()) * 0.65,
+            cols[1],
+        ),
+        (
+            pos2(
+                rect.right() - rect.width() * 0.14,
+                rect.top() + rect.height() * (0.18 + 0.05 * (time * 0.4).sin()),
+            ),
+            rect.width().max(rect.height()) * 0.48,
+            cols[2],
+        ),
+    ];
+    for (center, radius, rgb) in blobs {
+        let mut mesh = Mesh::default();
+        const SEGS: usize = 28;
+        mesh.vertices.reserve(SEGS + 1);
+        mesh.indices.reserve(SEGS * 3);
+        mesh.vertices.push(Vertex {
+            pos: center,
+            uv: egui::epaint::WHITE_UV,
+            color: to_c32(rgb, strength),
+        });
+        for i in 0..SEGS {
+            let a = (i as f32 / SEGS as f32) * std::f32::consts::TAU;
+            mesh.vertices.push(Vertex {
+                pos: pos2(center.x + radius * a.cos(), center.y + radius * a.sin()),
+                uv: egui::epaint::WHITE_UV,
+                color: Color32::TRANSPARENT,
+            });
+        }
+        for i in 0..SEGS as u32 {
+            let next = (i + 1) % SEGS as u32;
+            mesh.add_triangle(0, 1 + i, 1 + next);
+        }
+        painter.add(Shape::mesh(mesh));
     }
 }
 

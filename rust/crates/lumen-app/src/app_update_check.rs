@@ -10,7 +10,7 @@ use lumen_core::update_checker::is_https_url;
 use lumen_engines::xray::core_updater::is_newer;
 use serde_json::Value;
 
-const RELEASES: &str = "https://api.github.com/repos/remontyash/Remontyash/releases";
+const RELEASES: &str = "https://api.github.com/repos/TheFunder/RemontyashConnect/releases";
 const METADATA_LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
