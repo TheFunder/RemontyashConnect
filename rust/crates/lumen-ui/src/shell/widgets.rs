@@ -44,7 +44,7 @@ pub(crate) fn bordered_rect(
 }
 
 /// Cached 128×128 1:1 physical-pixel monochrome grain texture for tinted-glass cards.
-fn card_noise_texture(ctx: &Context) -> TextureId {
+pub(crate) fn card_noise_texture(ctx: &Context) -> TextureId {
     let id = Id::unique("remontyash-card-noise-128");
     if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return handle.id();

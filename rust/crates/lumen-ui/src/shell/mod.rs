@@ -991,7 +991,7 @@ impl ShellApp {
                 let chrome_veil = if theme.dark {
                     Color32::from_rgba_unmultiplied(10, 12, 18, 64)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 36)
                 };
                 ui.painter()
                     .rect_filled(rail_rect, 0.0, chrome_veil.gamma_multiply(settle_opacity));
@@ -1023,7 +1023,7 @@ impl ShellApp {
                 } else if theme.dark {
                     Color32::from_rgba_unmultiplied(19, 20, 22, 72)
                 } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 64)
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 24)
                 };
                 painter.rect_filled(content_rect, corner, panel_color.gamma_multiply(settle_opacity));
                 painter.rect_stroke(

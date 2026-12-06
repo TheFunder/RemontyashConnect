@@ -86,8 +86,9 @@ impl BypassCheckState {
         std::thread::spawn(move || {
             let client = reqwest::blocking::Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(4))
-                .connect_timeout(Duration::from_secs(3))
+                .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+                .timeout(Duration::from_secs(6))
+                .connect_timeout(Duration::from_secs(5))
                 .build();
             let targets = [
                 ("YouTube", "https://www.youtube.com/generate_204"),

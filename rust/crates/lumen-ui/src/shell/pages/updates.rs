@@ -280,7 +280,7 @@ impl UpdatesPage {
                 ui.label(
                     RichText::new(tr("Обновления", &[])).font(semibold(theme.font_title as f32)),
                 );
-                self.render_app_version_only(ui, theme, bridge);
+                self.render_app(ui, theme, bridge);
                 self.render_core_component(
                     ui,
                     theme,
@@ -296,22 +296,10 @@ impl UpdatesPage {
             });
     }
 
-    fn render_app_version_only(&self, ui: &mut Ui, theme: &Theme, bridge: &AppBridge) {
-        card(ui, theme, bridge.app_name(), |ui| {
-            version(ui, theme, "Версия клиента:", &format!("v{}", bridge.app_version()));
-            ui.label(
-                RichText::new("Автообновление клиента отключено. Ниже можно обновлять ядра и базы маршрутизации вручную.")
-                    .size(theme.font_small as f32)
-                    .color(theme.text_muted),
-            );
-        });
-    }
-
-    #[allow(dead_code)]
     fn render_app(&self, ui: &mut Ui, theme: &Theme, bridge: &mut AppBridge) {
         let app = &self.app;
         let busy = app.state.phase.busy() || bridge.app_update_in_progress();
-        card(ui, theme, &tr("Приложение", &[]), |ui| {
+        card(ui, theme, bridge.app_name(), |ui| {
             if let Some(channel) = version_and_channel(
                 ui,
                 theme,
@@ -321,6 +309,11 @@ impl UpdatesPage {
             ) {
                 bridge.set_release_channel(channel);
             }
+            ui.label(
+                RichText::new("Автообновление из GitHub (TheFunder/RemontyashConnect) проверяется при каждом запуске.")
+                    .size(theme.font_small as f32)
+                    .color(theme.text_muted),
+            );
             status(
                 ui,
                 theme,

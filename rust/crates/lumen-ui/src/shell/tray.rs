@@ -149,13 +149,12 @@ pub struct TrayController {
 }
 
 fn load_icon_image() -> Option<image::DynamicImage> {
-    image::open(app_icon_path()).ok().or_else(|| {
-        image::load_from_memory_with_format(
-            include_bytes!("../../../../../windows/assets/Remontyash.ico"),
-            image::ImageFormat::Ico,
-        )
-        .ok()
-    })
+    image::load_from_memory_with_format(
+        include_bytes!("../../../../../windows/assets/Lumen.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()
+    .or_else(|| image::open(app_icon_path()).ok())
 }
 
 fn load_tray_icon() -> Option<tray_icon::Icon> {

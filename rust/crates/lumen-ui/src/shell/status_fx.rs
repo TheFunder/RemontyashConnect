@@ -125,7 +125,7 @@ void main() {
     float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
 
     vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark); // #F3F5F9 / #131416
-    float mix_strength = mix(0.62, 0.78, u_dark);
+    float mix_strength = mix(0.72, 0.78, u_dark);
     vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
 
     // Crispy 1:1 physical-pixel monochrome film grain:
@@ -188,7 +188,7 @@ void main() {
     float edge_mask = smoothstep(0.24, 0.96, radial);
     float wave_envelope = edge_mask * (0.58 + 0.42 * mix(wave1, wave2, 0.5)) * u_breath;
     vec3 base = mix(vec3(0.9529, 0.9608, 0.9765), vec3(0.0745, 0.0784, 0.0863), u_dark);
-    float mix_strength = mix(0.62, 0.78, u_dark);
+    float mix_strength = mix(0.72, 0.78, u_dark);
     vec3 color = mix(base, grad, clamp(wave_envelope * mix_strength, 0.0, 0.88));
     float h = hash12(floor(gl_FragCoord.xy));
     float g_dark  = (h - 0.5) * u_grain;
@@ -304,30 +304,30 @@ impl StatusFx {
     fn target_palette(mode: StatusMode, preset: &str, dark: bool) -> [[f32; 3]; 3] {
         if !dark {
             return match mode {
-                // Light Connecting: warm cream-amber (#FDE68A) -> soft apricot (#FDBA74) -> pale gold
+                // Light Connecting: warm amber (#F59E0B) -> golden (#FBBF24) -> apricot (#FB923C)
                 StatusMode::Connecting => [
-                    [0.992, 0.902, 0.541], // #FDE68A
-                    [0.992, 0.729, 0.455], // #FDBA74
-                    [0.996, 0.941, 0.541], // #FEF08A
+                    [0.961, 0.620, 0.043], // #F59E0B
+                    [0.984, 0.749, 0.141], // #FBBF24
+                    [0.984, 0.573, 0.235], // #FB923C
                 ],
-                // Light Connected: pastel mint-teal (#6EE7B7) -> airy cyan (#67E8F9) -> soft lime (#BEF264)
+                // Light Connected: emerald (#10B981) -> cyan (#06B6D4) -> lime (#84CC16)
                 StatusMode::Connected => [
-                    [0.431, 0.906, 0.718], // #6EE7B7
-                    [0.404, 0.910, 0.976], // #67E8F9
-                    [0.745, 0.949, 0.392], // #BEF264
+                    [0.063, 0.725, 0.506], // #10B981
+                    [0.024, 0.714, 0.831], // #06B6D4
+                    [0.518, 0.800, 0.086], // #84CC16
                 ],
-                // Light Error: soft pastel rose (#FDA4AF) -> blush coral (#FECDD3) -> rose (#FB7185)
+                // Light Error: rose (#F43F5E) -> coral (#FB7185) -> crimson (#E11D48)
                 StatusMode::Error => [
-                    [0.992, 0.643, 0.686], // #FDA4AF
-                    [0.996, 0.804, 0.827], // #FECDD3
+                    [0.957, 0.247, 0.369], // #F43F5E
                     [0.984, 0.443, 0.522], // #FB7185
+                    [0.882, 0.114, 0.282], // #E11D48
                 ],
                 StatusMode::Idle => match normalize_gradient_preset(preset) {
-                    // Light default: airy lavender (#C4B5FD) -> sky blue (#93C5FD) -> soft mint (#99F6E4)
+                    // Light default: vivid violet (#8B5CF6) -> sky blue (#38BDF8) -> emerald (#10B981)
                     "wrapped" => [
-                        [0.769, 0.710, 0.992], // #C4B5FD
-                        [0.576, 0.773, 0.992], // #93C5FD
-                        [0.600, 0.965, 0.894], // #99F6E4
+                        [0.545, 0.361, 0.965], // #8B5CF6
+                        [0.220, 0.741, 0.973], // #38BDF8
+                        [0.063, 0.725, 0.506], // #10B981
                     ],
                     "graphite" => [
                         [0.820, 0.847, 0.894],
@@ -633,7 +633,7 @@ impl StatusFx {
         // Always paint the animated Mesh wave gradient underneath the GLSL callback:
         // when GLSL renders (opaque alpha=1.0), it cleanly replaces this layer;
         // if any driver ever skips the GLSL callback, animated waves still show!
-        paint_mesh_wave_fallback(painter, rect, theme.dark, cols, now, breath);
+        paint_mesh_wave_fallback(ctx, painter, rect, theme.dark, cols, now, breath);
         let dark = if theme.dark { 1.0_f32 } else { 0.0_f32 };
         let grain = if theme.dark { 0.105_f32 } else { 0.035_f32 }; // 1:1 grain (0.105 dark / 0.035 delicate light)
         let shader = Arc::clone(&self.shader);
@@ -856,6 +856,7 @@ impl StatusFx {
 }
 
 fn paint_mesh_wave_fallback(
+    ctx: &Context,
     painter: &Painter,
     rect: Rect,
     dark: bool,
@@ -871,36 +872,53 @@ fn paint_mesh_wave_fallback(
             (a * 255.0).clamp(0.0, 255.0) as u8,
         )
     };
-    let strength = (if dark { 0.52 } else { 0.48 }) * breath;
+    let strength = (if dark { 0.62 } else { 0.56 }) * breath;
+    let dim = rect.width().max(rect.height());
     let blobs = [
         (
             pos2(
-                rect.left() + rect.width() * (0.10 + 0.04 * (time * 0.6).sin()),
-                rect.top() + rect.height() * (0.12 + 0.04 * (time * 0.5).cos()),
+                rect.left() + rect.width() * (0.10 + 0.12 * (time * 0.95).sin()),
+                rect.top() + rect.height() * (0.14 + 0.10 * (time * 0.85).cos()),
             ),
-            rect.width().max(rect.height()) * 0.62,
+            dim * 0.64,
             cols[0],
         ),
         (
             pos2(
-                rect.right() - rect.width() * (0.10 + 0.04 * (time * 0.5).cos()),
-                rect.bottom() - rect.height() * (0.12 + 0.04 * (time * 0.6).sin()),
+                rect.right() - rect.width() * (0.10 + 0.12 * (time * 0.90).cos()),
+                rect.bottom() - rect.height() * (0.12 + 0.10 * (time * 1.05).sin()),
             ),
-            rect.width().max(rect.height()) * 0.65,
+            dim * 0.68,
             cols[1],
         ),
         (
             pos2(
-                rect.right() - rect.width() * 0.14,
-                rect.top() + rect.height() * (0.18 + 0.05 * (time * 0.4).sin()),
+                rect.right() - rect.width() * (0.14 + 0.10 * (time * 1.15).sin()),
+                rect.top() + rect.height() * (0.16 + 0.12 * (time * 0.80).sin()),
             ),
-            rect.width().max(rect.height()) * 0.48,
+            dim * 0.54,
             cols[2],
+        ),
+        (
+            pos2(
+                rect.left() + rect.width() * (0.16 + 0.11 * (time * 1.10).cos()),
+                rect.bottom() - rect.height() * (0.14 + 0.11 * (time * 0.90).sin()),
+            ),
+            dim * 0.56,
+            cols[1],
+        ),
+        (
+            pos2(
+                rect.center().x + rect.width() * 0.14 * (time * 0.75).sin(),
+                rect.top() + rect.height() * (0.08 + 0.08 * (time * 1.20).cos()),
+            ),
+            dim * 0.46,
+            cols[0],
         ),
     ];
     for (center, radius, rgb) in blobs {
         let mut mesh = Mesh::default();
-        const SEGS: usize = 28;
+        const SEGS: usize = 32;
         mesh.vertices.reserve(SEGS + 1);
         mesh.indices.reserve(SEGS * 3);
         mesh.vertices.push(Vertex {
@@ -922,6 +940,21 @@ fn paint_mesh_wave_fallback(
         }
         painter.add(Shape::mesh(mesh));
     }
+
+    // Tile 1:1 physical-pixel film grain across the full window even when GLSL
+    // is skipped on an iGPU/driver, matching the crisp grain inside cards.
+    let noise_id = super::widgets::card_noise_texture(ctx);
+    let ppp = ctx.pixels_per_point();
+    let uv = Rect::from_min_max(
+        pos2(0.0, 0.0),
+        pos2((rect.width() * ppp) / 128.0, (rect.height() * ppp) / 128.0),
+    );
+    painter.image(
+        noise_id,
+        rect,
+        uv,
+        Color32::from_white_alpha(if dark { 22 } else { 14 }),
+    );
 }
 
 fn paint_inward_vignette(painter: &Painter, rect: Rect, depth: f32, edge_color: Color32) {
