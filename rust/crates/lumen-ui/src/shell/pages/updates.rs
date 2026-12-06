@@ -372,7 +372,7 @@ impl UpdatesPage {
 
             let message = match xray_state.phase {
                 Phase::Idle => tr(
-                    "Проверьте обновления Xray-core. Sing-box обновляется вместе с RemontyashConnect.",
+                    "Проверьте обновления Xray-core. Sing-box обновляется вместе с Remontyash Relay.",
                     &[],
                 ),
                 Phase::Checking => tr("Проверка обновлений Xray...", &[]),

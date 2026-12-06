@@ -55,11 +55,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "RemontyashConnect"
+            VALUE "FileDescription", "Remontyash Relay"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "RemontyashConnect"
+            VALUE "InternalName", "Remontyash Relay"
             VALUE "OriginalFilename", "RemontyashConnect.exe"
-            VALUE "ProductName", "RemontyashConnect"
+            VALUE "ProductName", "Remontyash Relay"
             VALUE "ProductVersion", "{version}"
         END
     END

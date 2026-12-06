@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const APP_NAME: &str = "RemontyashConnect";
+pub const APP_NAME: &str = "Remontyash Relay";
 pub const APP_VERSION: &str = match option_env!("LUMEN_BUILD_VERSION") {
     Some(version) => version,
     None => "1.0.0",

@@ -1,4 +1,4 @@
-//! Project information page (`RemontyashConnect`).
+//! Project information page (`Remontyash Relay`).
 
 use egui::{Color32, RichText, ScrollArea, Ui, vec2};
 use lumen_core::i18n::tr;
@@ -41,7 +41,7 @@ impl AboutPage {
                         divider(ui, theme);
                         ui.label(
                             RichText::new(tr(
-                                "RemontyashConnect — самостоятельный Windows-клиент для VPN/TUN, системного прокси, гибкой маршрутизации и обхода DPI (Zapret 2.0 Flowseal).",
+                                "Remontyash Relay — самостоятельный Windows-клиент для VPN/TUN, системного прокси, гибкой маршрутизации и обхода DPI (Zapret 2.0 Flowseal).",
                                 &[],
                             ))
                             .size(15.0)

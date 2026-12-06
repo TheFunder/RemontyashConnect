@@ -579,7 +579,7 @@ impl Onboarding {
         );
         let inner = side.shrink(28.0);
 
-        let name = lay(ui, "RemontyashConnect", semibold(px(theme, 18.0)), theme.text);
+        let name = lay(ui, "Remontyash Relay", semibold(px(theme, 18.0)), theme.text);
         let version = lay(
             ui,
             &format!("v{APP_VERSION}"),

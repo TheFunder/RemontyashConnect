@@ -1,10 +1,10 @@
-# RemontyashConnect
+# Remontyash Relay
 
 **English** · [Русский](README-RU.md)
 
 An open-source Windows VPN, proxy, routing, and DPI-bypass (**Zapret 2.0 Flowseal**) client built with **Rust + egui**, featuring a **Liquid Acrylic** frosted-glass interface and an adaptive **GLSL Noise Gradient** background.
 
-> **Attribution & License**: RemontyashConnect is a fork/derivative work based on [krambovic/Lumen](https://github.com/krambovic/Lumen), distributed under the **GNU General Public License v3.0** ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)).
+> **Attribution & License**: Remontyash Relay is a fork/derivative work based on [krambovic/Lumen](https://github.com/krambovic/Lumen), distributed under the **GNU General Public License v3.0** ([LICENSE](LICENSE), [NOTICE.md](NOTICE.md)).
 
 ## Key Features
 
@@ -20,4 +20,4 @@ cd windows
 python build.py --no-zip
 ```
 
-The compiled installer is output to `rust/dist/RemontyashConnect-Setup-windows-x64.exe`.
+The compiled installer is output to `rust/dist/RemontyashRelay-Setup-windows-x64.exe`.

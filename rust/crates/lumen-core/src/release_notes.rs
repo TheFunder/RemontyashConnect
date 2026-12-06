@@ -164,7 +164,7 @@ pub static RELEASE_NOTES: &[VersionNotes] = &[
             Note {
                 glyph: "\u{E8BC}",
                 title: "Быстрая настройка при первом запуске",
-                text: "Новый мастер: язык, тема, регион, маршрутизация, серверы, обновления, автозапуск и диагностика — за пару минут. После обновлений RemontyashConnect коротко расскажет, что изменилось.",
+                text: "Новый мастер: язык, тема, регион, маршрутизация, серверы, обновления, автозапуск и диагностика — за пару минут. После обновлений Remontyash Relay коротко расскажет, что изменилось.",
             },
         ],
     },
@@ -173,7 +173,7 @@ pub static RELEASE_NOTES: &[VersionNotes] = &[
 pub const FALLBACK_NOTE: Note = Note {
     glyph: "\u{E895}",
     title: "Исправления и улучшения",
-    text: "RemontyashConnect стал стабильнее и быстрее. Подробный список изменений — на странице релиза на GitHub.",
+    text: "Remontyash Relay стал стабильнее и быстрее. Подробный список изменений — на странице релиза на GitHub.",
 };
 
 /// Numeric release key (major, minor, patch[, build]); empty for invalid values.

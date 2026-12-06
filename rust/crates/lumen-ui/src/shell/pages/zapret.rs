@@ -211,7 +211,7 @@ impl ZapretPage {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("\u{e7ba}").size(14.0).color(theme.warning));
-                                ui.label(RichText::new(tr("RemontyashConnect запущен без прав администратора — Zapret не сможет запуститься.", &[])).size(theme.font_small as f32));
+                                ui.label(RichText::new(tr("Remontyash Relay запущен без прав администратора — Zapret не сможет запуститься.", &[])).size(theme.font_small as f32));
                             });
                         });
                 }

@@ -1,9 +1,9 @@
 #ifndef AppVersion
-#define AppVersion "1.0.3"
+#define AppVersion "1.0.4"
 #endif
 
 #ifndef VersionInfo
-#define VersionInfo "1.0.3.0"
+#define VersionInfo "1.0.4.0"
 #endif
 
 #ifndef SourceDir
@@ -19,11 +19,11 @@
 #endif
 
 #ifndef AppNameValue
-#define AppNameValue "RemontyashConnect"
+#define AppNameValue "Remontyash Relay"
 #endif
 
 #ifndef OutputBaseName
-#define OutputBaseName "RemontyashConnect-Setup-windows-x64"
+#define OutputBaseName "RemontyashRelay-Setup-windows-x64"
 #endif
 
 [Setup]
@@ -93,7 +93,7 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""R
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""RemontyashConnect"" dir=in action=allow program=""{app}\core\xray.exe"" enable=yes profile=any"; StatusMsg: "Настройка правил Брандмауэра Windows..."; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""RemontyashConnect"" dir=in action=allow program=""{app}\core\sing-box-extended\sing-box.exe"" enable=yes profile=any"; StatusMsg: "Настройка правил Брандмауэра Windows..."; Flags: runhidden waituntilterminated; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""RemontyashConnect"" dir=in action=allow program=""{app}\zapret\exe\winws2.exe"" enable=yes profile=any"; StatusMsg: "Настройка правил Брандмауэра Windows..."; Flags: runhidden waituntilterminated; Tasks: firewall
-Filename: "{app}\RemontyashConnect.exe"; Description: "Запустить RemontyashConnect"; Flags: nowait postinstall skipifsilent runascurrentuser
+Filename: "{app}\RemontyashConnect.exe"; Description: "Запустить Remontyash Relay"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""RemontyashConnect"""; Flags: runhidden; RunOnceId: "DeleteFirewallRules"
