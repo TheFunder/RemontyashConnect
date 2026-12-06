@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::constants::base_dir;
 
-pub const LEGACY_APP_DIR_NAMES: [&str; 4] = ["lumen kvn", "lumenkvn", "lumen-kvn", "lumen_kvn"];
+pub const LEGACY_APP_DIR_NAMES: [&str; 5] = ["remontyashconnect", "lumen kvn", "lumenkvn", "lumen-kvn", "lumen_kvn"];
 
 fn clean_path_value(value: &str) -> &str {
     value.trim()

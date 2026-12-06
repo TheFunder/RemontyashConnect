@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const PORTABLE_MARKERS: [&str; 2] = ["portable.txt", "portable"];
-pub const LEGACY_APP_NAMES: [&str; 4] = ["Lumen KVN", "lumen-kvn", "LumenKVN", "Lumen_KVN"];
+pub const LEGACY_APP_NAMES: [&str; 5] = ["RemontyashConnect", "Lumen KVN", "lumen-kvn", "LumenKVN", "Lumen_KVN"];
 pub const NAME_MIGRATION_MARKER: &str = ".lumen_name_migration_v1";
 pub const MIGRATION_BACKUP_SUFFIX: &str = ".pre_lumen_migration";
 pub const MIGRATION_CONFLICTS_DIR: &str = ".legacy_migration_conflicts";
